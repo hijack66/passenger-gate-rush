@@ -4,9 +4,20 @@ import type { PassengerKind } from './types';
 
 export interface PassengerVisualHandle {
   group: THREE.Group;
+  bodyPivot: THREE.Group;
   spriteMesh: THREE.Mesh;
+  leftFoot: THREE.Mesh;
+  rightFoot: THREE.Mesh;
   halo?: THREE.Mesh;
-  beacon?: THREE.Mesh;
+  baseY: number;
+  baseWidth: number;
+  facingDir: 1 | -1;
+}
+
+export interface GateAgentVisualHandle {
+  group: THREE.Group;
+  spriteMesh: THREE.Mesh;
+  scannerBeam: THREE.Mesh;
   baseY: number;
 }
 
@@ -20,6 +31,10 @@ const shadowMat = new THREE.MeshBasicMaterial({
   opacity: 0.28,
   depthWrite: false,
 });
+
+const footGeo = new THREE.CapsuleGeometry(0.11, 0.16, 4, 8);
+const footMat = new THREE.MeshToonMaterial({ color: '#1b1f3e' });
+const footSoleMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 
 export function getPngTexture(rawUrl: string, onDims?: (w: number, h: number) => void): THREE.Texture {
   const url = resolveSpriteUrl(rawUrl);
@@ -55,6 +70,16 @@ const HALO_COLORS: Partial<Record<PassengerKind, string>> = {
   crew: '#475569',
 };
 
+function makeCartoonShoe(): THREE.Mesh {
+  const shoe = new THREE.Mesh(footGeo, footMat);
+  shoe.rotation.x = Math.PI / 2;
+  shoe.castShadow = true;
+  const sole = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.34), footSoleMat);
+  sole.position.set(0, -0.07, 0);
+  shoe.add(sole);
+  return shoe;
+}
+
 export function buildPassengerStandee(
   spriteUrl: string,
   kind: PassengerKind,
@@ -65,7 +90,7 @@ export function buildPassengerStandee(
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
   shadow.rotation.x = -Math.PI / 2;
   shadow.scale.set(1.05, 0.72, 1);
-  shadow.position.y = 0.03;
+  shadow.position.y = 0.025;
   group.add(shadow);
 
   let halo: THREE.Mesh | undefined;
@@ -81,9 +106,23 @@ export function buildPassengerStandee(
       }),
     );
     halo.rotation.x = -Math.PI / 2;
-    halo.position.y = 0.05;
+    halo.position.y = 0.04;
     group.add(halo);
   }
+
+  // Articulated stepping shoes right at ground level for true alternating walking strides (no hopping!)
+  const leftFoot = makeCartoonShoe();
+  leftFoot.position.set(-0.2, 0.11, 0);
+  group.add(leftFoot);
+
+  const rightFoot = makeCartoonShoe();
+  rightFoot.position.set(0.2, 0.11, 0);
+  group.add(rightFoot);
+
+  // Body pivot anchored at the ground so walking waddle rolls naturally from the feet up
+  const bodyPivot = new THREE.Group();
+  bodyPivot.position.set(0, 0.08, 0);
+  group.add(bodyPivot);
 
   const maxWorld = 1.92 * scaleMult;
   const spriteMat = new THREE.MeshBasicMaterial({
@@ -95,27 +134,34 @@ export function buildPassengerStandee(
 
   const spriteMesh = new THREE.Mesh(planeGeo, spriteMat);
   spriteMesh.scale.set(maxWorld * 0.62, maxWorld, 1);
-  spriteMesh.rotation.x = -0.46;
+  spriteMesh.rotation.x = -0.44;
   spriteMesh.position.set(0, maxWorld * 0.48, 0);
-  group.add(spriteMesh);
+  bodyPivot.add(spriteMesh);
 
   const handle: PassengerVisualHandle = {
     group,
+    bodyPivot,
     spriteMesh,
+    leftFoot,
+    rightFoot,
     halo,
     baseY: maxWorld * 0.48,
+    baseWidth: maxWorld * 0.62,
+    facingDir: 1,
   };
 
   const applyAspect = (iw: number, ih: number) => {
     if (!iw || !ih) return;
     if (iw >= ih) {
       const h = maxWorld * (ih / iw);
-      spriteMesh.scale.set(maxWorld, h, 1);
+      handle.baseWidth = maxWorld;
+      spriteMesh.scale.set(handle.baseWidth * handle.facingDir, h, 1);
       handle.baseY = h * 0.48;
       spriteMesh.position.y = handle.baseY;
     } else {
       const w = maxWorld * (iw / ih);
-      spriteMesh.scale.set(w, maxWorld, 1);
+      handle.baseWidth = w;
+      spriteMesh.scale.set(handle.baseWidth * handle.facingDir, maxWorld, 1);
       handle.baseY = maxWorld * 0.48;
       spriteMesh.position.y = handle.baseY;
     }
@@ -127,38 +173,62 @@ export function buildPassengerStandee(
   return handle;
 }
 
-/** Uniformed Airport Gate Agent sitting behind a boarding counter desk! */
-export function buildGateAgentStandee(agentIndex: number): THREE.Group {
+/** Uniformed Airport Gate Agent sitting behind a boarding counter with an animated scanner beam! */
+export function buildGateAgentStandee(agentIndex: number, xDir: -1 | 1): GateAgentVisualHandle {
   const group = new THREE.Group();
-  const maxWorld = 1.52;
+  const maxWorld = 1.54;
   const mat = new THREE.MeshBasicMaterial({
     transparent: true,
     alphaTest: 0.2,
     side: THREE.DoubleSide,
   });
-  const mesh = new THREE.Mesh(planeGeo, mat);
-  mesh.scale.set(maxWorld * 0.85, maxWorld, 1);
-  mesh.rotation.x = -0.46;
-  mesh.position.y = maxWorld * 0.46;
-  group.add(mesh);
+  const spriteMesh = new THREE.Mesh(planeGeo, mat);
+  spriteMesh.scale.set(maxWorld * 0.85, maxWorld, 1);
+  spriteMesh.rotation.x = -0.46;
+  spriteMesh.position.y = maxWorld * 0.46;
+  group.add(spriteMesh);
+
+  const handle: GateAgentVisualHandle = {
+    group,
+    spriteMesh,
+    scannerBeam: new THREE.Mesh(),
+    baseY: maxWorld * 0.46,
+  };
+
+  // Glowing green scan cone that flashes toward the passenger when checking their boarding pass!
+  const beamGeo = new THREE.ConeGeometry(0.42, 0.95, 16, 1, true);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: '#4ade80',
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const scannerBeam = new THREE.Mesh(beamGeo, beamMat);
+  scannerBeam.rotation.z = xDir > 0 ? -Math.PI / 2.2 : Math.PI / 2.2;
+  scannerBeam.position.set(-xDir * 0.62, 0.58, 0.45);
+  group.add(scannerBeam);
+  handle.scannerBeam = scannerBeam;
 
   const applyAspect = (iw: number, ih: number) => {
     if (!iw || !ih) return;
     if (iw >= ih) {
       const h = maxWorld * (ih / iw);
-      mesh.scale.set(maxWorld, h, 1);
-      mesh.position.y = h * 0.46;
+      spriteMesh.scale.set(maxWorld, h, 1);
+      handle.baseY = h * 0.46;
+      spriteMesh.position.y = handle.baseY;
     } else {
       const w = maxWorld * (iw / ih);
-      mesh.scale.set(w, maxWorld, 1);
-      mesh.position.y = maxWorld * 0.46;
+      spriteMesh.scale.set(w, maxWorld, 1);
+      handle.baseY = maxWorld * 0.46;
+      spriteMesh.position.y = handle.baseY;
     }
   };
 
   const key = agentIndex % 2 === 0 ? 'staff/agent0' : 'staff/agent1';
   mat.map = getPngTexture(key, applyAspect);
   mat.needsUpdate = true;
-  return group;
+  return handle;
 }
 
 export function buildAirportProp(propId: string, maxWorld: number): THREE.Group {

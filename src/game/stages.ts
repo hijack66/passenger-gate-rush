@@ -108,10 +108,10 @@ export const AIRPORTS: AirportStage[] = SEEDS.map((s, idx) => {
     stage <= 3 ? 2 : stage <= 5 ? 3 : stage <= 12 ? 4 : stage <= 18 ? 5 : 6;
 
   const totalPassengers = Math.round(14 + t * 24) + (isBoss ? 4 : 0); // 14 → 42
-  const baseInterval = 2.6 - t * 1.15; // 2.60s → 1.45s
+  const baseInterval = 2.95 - t * 1.45; // 2.95s → 1.50s (relaxed Stage 1 start!)
   const spawnInterval = Number((isBoss ? baseInterval * 0.92 : baseInterval).toFixed(2));
-  const walkSpeed = Number((3.2 + t * 1.85).toFixed(2));
-  const patience = Number((3.6 - t * 1.4).toFixed(1)); // brief front check-line grace (3.6s → 2.2s)
+  const walkSpeed = Number((2.35 + t * 2.5).toFixed(2)); // 2.35 → 4.85 smooth ramp
+  const patience = Number((4.0 - t * 1.6).toFixed(1)); // brief front check-line grace (4.0s → 2.4s)
   const seatsPerFlight = stage <= 3 ? 3 : stage <= 12 ? 4 : 5;
   const queueCapacity = stage <= 4 ? 6 : 7;
 

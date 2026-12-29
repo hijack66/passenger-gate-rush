@@ -6,6 +6,7 @@ import {
   buildAirportProp,
   buildGateAgentStandee,
   buildPassengerStandee,
+  type GateAgentVisualHandle,
   type PassengerVisualHandle,
 } from './passengerBuilder';
 import { pickPassengerSprite } from './passengerCatalog';
@@ -41,7 +42,8 @@ interface GateRuntime {
   hitMesh: THREE.Mesh;
   archMat: THREE.MeshToonMaterial;
   scannerMat: THREE.MeshBasicMaterial;
-  agentGroup: THREE.Group;
+  floorStickerMat: THREE.MeshBasicMaterial;
+  agent: GateAgentVisualHandle;
   agentBounce: number;
   signAnchor: THREE.Vector3;
   planeGroup: THREE.Group;
@@ -271,6 +273,8 @@ function createConcourseFloorDecalTexture(): THREE.CanvasTexture {
 
 function createGateFloorStickerTexture(
   label: string,
+  city: string,
+  flag: string,
   color: string,
   side: 'left' | 'right',
 ): THREE.CanvasTexture {
@@ -281,54 +285,63 @@ function createGateFloorStickerTexture(
   ctx.clearRect(0, 0, 512, 256);
 
   // Soft translucent painted boarding lane on the terrazzo floor
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
   ctx.beginPath();
-  ctx.roundRect(10, 22, 492, 212, 28);
+  ctx.roundRect(10, 20, 492, 216, 28);
   ctx.fill();
 
-  // Bold gate-colored floor border & lane stripe
+  // Bold gate-colored floor border
   ctx.strokeStyle = color;
   ctx.lineWidth = 12;
   ctx.beginPath();
-  ctx.roundRect(18, 30, 476, 196, 22);
+  ctx.roundRect(18, 28, 476, 200, 22);
   ctx.stroke();
 
-  // Painted directional floor arrow + "GATE A1" decal
-  const arrowX = side === 'left' ? 115 : 397;
-  const textX = side === 'left' ? 305 : 207;
+  const arrowX = side === 'left' ? 76 : 436;
+  const pillX = side === 'left' ? 286 : 226;
 
+  // Directional floor arrow pointing into the boarding counter
   ctx.fillStyle = color;
   ctx.beginPath();
   if (side === 'left') {
-    ctx.moveTo(arrowX - 58, 128);
-    ctx.lineTo(arrowX + 18, 72);
-    ctx.lineTo(arrowX + 18, 104);
-    ctx.lineTo(arrowX + 64, 104);
-    ctx.lineTo(arrowX + 64, 152);
-    ctx.lineTo(arrowX + 18, 152);
-    ctx.lineTo(arrowX + 18, 184);
+    ctx.moveTo(arrowX - 42, 128);
+    ctx.lineTo(arrowX + 12, 78);
+    ctx.lineTo(arrowX + 12, 108);
+    ctx.lineTo(arrowX + 46, 108);
+    ctx.lineTo(arrowX + 46, 148);
+    ctx.lineTo(arrowX + 12, 148);
+    ctx.lineTo(arrowX + 12, 178);
   } else {
-    ctx.moveTo(arrowX + 58, 128);
-    ctx.lineTo(arrowX - 18, 72);
-    ctx.lineTo(arrowX - 18, 104);
-    ctx.lineTo(arrowX - 64, 104);
-    ctx.lineTo(arrowX - 64, 152);
-    ctx.lineTo(arrowX - 18, 152);
-    ctx.lineTo(arrowX - 18, 184);
+    ctx.moveTo(arrowX + 42, 128);
+    ctx.lineTo(arrowX - 12, 78);
+    ctx.lineTo(arrowX - 12, 108);
+    ctx.lineTo(arrowX - 46, 108);
+    ctx.lineTo(arrowX - 46, 148);
+    ctx.lineTo(arrowX - 12, 148);
+    ctx.lineTo(arrowX - 12, 178);
   }
   ctx.closePath();
   ctx.fill();
 
-  // Gate sticker pill
+  // Dark navy badge showing Gate Code + City + Flag ("A1 · DOHA")
   ctx.fillStyle = '#1b1f3e';
   ctx.beginPath();
-  ctx.roundRect(textX - 96, 86, 192, 84, 18);
+  ctx.roundRect(pillX - 156, 60, 312, 136, 22);
   ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 42px sans-serif';
+
+  // Top sub-label: "GATE A1" in gold
+  ctx.fillStyle = '#ffcf2e';
+  ctx.font = '800 28px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`GATE ${label}`, textX, 129);
+  ctx.fillText(`GATE ${label}`, pillX, 94);
+
+  // Main bold city name + flag
+  ctx.fillStyle = '#ffffff';
+  const cityText = `${flag} ${city.toUpperCase()}`;
+  const fontSize = city.length > 9 ? 32 : 38;
+  ctx.font = `800 ${fontSize}px sans-serif`;
+  ctx.fillText(cityText, pillX, 152);
 
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 8;
@@ -923,15 +936,22 @@ export class GateScene {
       usedDest.add(dest.id);
       const flight = generateFlightCode(this.flightCounter++);
 
-      // Painted airport floor sticker & guide lane leading from concourse to boarding counter!
-      const floorStickerTex = createGateFloorStickerTexture(def.label, def.color, def.side);
+      // Painted airport floor sticker & guide lane showing BOTH Gate Code + City + Flag!
+      const floorStickerTex = createGateFloorStickerTexture(
+        def.label,
+        dest.city,
+        dest.flag,
+        def.color,
+        def.side,
+      );
+      const floorStickerMat = new THREE.MeshBasicMaterial({
+        map: floorStickerTex,
+        transparent: true,
+        depthWrite: false,
+      });
       const floorSticker = new THREE.Mesh(
-        new THREE.PlaneGeometry(3.8, 1.95),
-        new THREE.MeshBasicMaterial({
-          map: floorStickerTex,
-          transparent: true,
-          depthWrite: false,
-        }),
+        new THREE.PlaneGeometry(3.85, 2.0),
+        floorStickerMat,
       );
       floorSticker.rotation.x = -Math.PI / 2;
       floorSticker.position.set(xDir * 3.55, 0.016, z);
@@ -989,9 +1009,9 @@ export class GateScene {
       counterGroup.add(scannerPad);
 
       // Uniformed Airport Gate Agent sitting behind the boarding desk!
-      const agentGroup = buildGateAgentStandee(idx);
-      agentGroup.position.set(xDir * 0.48, 0.42, 0.05);
-      counterGroup.add(agentGroup);
+      const agent = buildGateAgentStandee(idx, xDir);
+      agent.group.position.set(xDir * 0.48, 0.42, 0.05);
+      counterGroup.add(agent.group);
 
       // Gate boarding lounge bench behind the counter
       const loungeBench = buildAirportProp('prop_7', 1.75);
@@ -1031,7 +1051,8 @@ export class GateScene {
         hitMesh,
         archMat,
         scannerMat,
-        agentGroup,
+        floorStickerMat,
+        agent,
         agentBounce: 0,
         signAnchor: new THREE.Vector3(xDir * 5.25, 3.55, z),
         planeGroup,
@@ -1898,6 +1919,8 @@ export class GateScene {
         gB.flight = tmpFlight;
         gA.flipTimer = 0.7;
         gB.flipTimer = 0.7;
+        this.refreshGateFloorSticker(gA);
+        this.refreshGateFloorSticker(gB);
 
         for (const p of this.passengers) {
           if (p.state === 'queue' || p.state === 'entering') {
@@ -2071,17 +2094,39 @@ export class GateScene {
     }
   };
 
+  private refreshGateFloorSticker(g: GateRuntime): void {
+    g.floorStickerMat.map?.dispose();
+    g.floorStickerMat.map = createGateFloorStickerTexture(
+      g.def.label,
+      g.dest.city,
+      g.dest.flag,
+      g.def.color,
+      g.def.side,
+    );
+    g.floorStickerMat.needsUpdate = true;
+  }
+
   private updateGates(dt: number): void {
     for (const g of this.gates) {
       g.pulseRight = Math.max(0, g.pulseRight - dt);
       g.pulseWrong = Math.max(0, g.pulseWrong - dt);
       g.flipTimer = Math.max(0, g.flipTimer - dt);
-      g.agentBounce = Math.max(0, g.agentBounce - dt * 2.2);
+      g.agentBounce = Math.max(0, g.agentBounce - dt * 1.9);
 
-      // Gentle breathing + cheerful bounce when checking a boarding pass
-      const idleBob = Math.sin(this.elapsed * 3.2 + g.z) * 0.025;
-      const scanJump = Math.sin(g.agentBounce * Math.PI) * 0.22;
-      g.agentGroup.position.y = 0.42 + idleBob + scanJump;
+      // Gate Agent: gentle breathing + leaning forward & flashing scanner beam when checking a pass!
+      const idleBob = Math.sin(this.elapsed * 3.0 + g.z) * 0.02;
+      const scanWave = Math.sin(g.agentBounce * Math.PI);
+      g.agent.group.position.y = 0.42 + idleBob + scanWave * 0.14;
+      g.agent.spriteMesh.rotation.z = g.xDir * scanWave * 0.14;
+
+      const beamMat = g.agent.scannerBeam.material as THREE.MeshBasicMaterial;
+      if (g.agentBounce > 0.05) {
+        beamMat.color.set(g.pulseWrong > 0 ? '#ef2c56' : '#4ade80');
+        beamMat.opacity = scanWave * 0.65;
+        g.agent.scannerBeam.scale.setScalar(0.85 + scanWave * 0.25);
+      } else {
+        beamMat.opacity = 0;
+      }
 
       // Scanner pad LED reflects green/red/idle check feedback
       if (g.pulseWrong > 0) {
@@ -2110,6 +2155,7 @@ export class GateScene {
           g.dest = this.nextDestination(used);
           g.flight = generateFlightCode(this.flightCounter++);
           g.flipTimer = 0.65;
+          this.refreshGateFloorSticker(g);
           audio.playFlap();
           // Re-sync any queued passengers whose target was this gate
           for (const pax of this.passengers) {
@@ -2140,6 +2186,52 @@ export class GateScene {
     }
   }
 
+  private animatePassengerStride(
+    p: ActivePassenger,
+    moving: boolean,
+    dirX: number,
+    dirZ: number,
+    urgent = false,
+  ): void {
+    const v = p.visual;
+    // Turn character sprite left/right toward their walking direction
+    if (Math.abs(dirX) > 0.15) {
+      const wantDir: 1 | -1 = dirX < 0 ? -1 : 1;
+      if (v.facingDir !== wantDir) {
+        v.facingDir = wantDir;
+        v.spriteMesh.scale.x = v.baseWidth * wantDir;
+      }
+    }
+
+    if (moving) {
+      const stride = Math.sin(p.bobPhase);
+      const liftL = Math.max(0, Math.cos(p.bobPhase)) * 0.08;
+      const liftR = Math.max(0, -Math.cos(p.bobPhase)) * 0.08;
+      const angle = Math.atan2(dirX, dirZ);
+      const stepDist = 0.24;
+      const fx = Math.sin(angle) * stepDist;
+      const fz = Math.cos(angle) * stepDist;
+
+      // Alternating left & right shoes step forward and back along the walk direction
+      v.leftFoot.position.set(-0.2 + fx * stride, 0.11 + liftL, fz * stride);
+      v.rightFoot.position.set(0.2 - fx * stride, 0.11 + liftR, -fz * stride);
+      v.leftFoot.rotation.y = angle;
+      v.rightFoot.rotation.y = angle;
+
+      // Smooth side-to-side walking waddle (NO hopping!)
+      v.bodyPivot.rotation.z = stride * 0.085;
+      v.bodyPivot.position.y = 0.08 + Math.abs(stride) * 0.022;
+    } else {
+      // Standing / waiting: feet settle cleanly on ground, gentle breathing (or impatient tap if urgent)
+      v.leftFoot.position.set(-0.2, 0.11, 0);
+      v.rightFoot.position.set(0.2, 0.11, 0);
+      v.leftFoot.rotation.y = 0;
+      v.rightFoot.rotation.y = 0;
+      v.bodyPivot.rotation.z = urgent ? Math.sin(this.elapsed * 14) * 0.06 : 0;
+      v.bodyPivot.position.y = 0.08 + Math.sin(this.elapsed * 3.5 + p.id) * 0.015;
+    }
+  }
+
   private updatePassengers(dt: number): void {
     const expressMult = this.expressTimer > 0 ? 1.65 : 1.0;
     const patienceDrainMult = this.expressTimer > 0 ? 0.25 : 1.0;
@@ -2148,7 +2240,7 @@ export class GateScene {
     const activeSel = this.getTargetPassenger();
     if (activeSel) {
       this.activeRing.visible = true;
-      this.activeRing.position.set(activeSel.x, 0.16, activeSel.z);
+      this.activeRing.position.set(activeSel.x, 0.06, activeSel.z);
       const pulse = 1 + Math.sin(this.elapsed * 7) * 0.07;
       this.activeRing.scale.set(pulse, pulse, 1);
     } else {
@@ -2156,19 +2248,19 @@ export class GateScene {
     }
 
     for (const p of this.passengers) {
-      p.bobPhase += dt * (p.state === 'walking' ? 14 : 4.2) * p.speedMult;
-
-      if (p.visual.beacon) {
-        const s = 0.85 + Math.sin(this.elapsed * 12) * 0.25;
-        p.visual.beacon.scale.setScalar(s);
-      }
+      const isStriding =
+        p.state === 'entering' ||
+        p.state === 'walking' ||
+        p.state === 'to_seat' ||
+        p.state === 'crew' ||
+        p.state === 'boarding';
+      p.bobPhase += dt * (isStriding ? 9.5 : 3.2) * p.speedMult;
 
       if (p.state === 'crew') {
-        // Airline crew walks smoothly straight down the concourse and exits happily
-        p.z += dt * this.stage.walkSpeed * 0.72 * p.speedMult;
+        p.z += dt * this.stage.walkSpeed * 0.56 * p.speedMult;
         p.visual.group.position.set(p.x, p.y, p.z);
-        p.visual.spriteMesh.position.y = p.visual.baseY + Math.abs(Math.sin(p.bobPhase)) * 0.1;
-        if (p.z > 5.3) {
+        this.animatePassengerStride(p, true, 0, 1);
+        if (p.z > 5.4) {
           this.score += 50;
           this.processedCount++;
           this.addPopup(p.x, 1.8, 4.9, '+50', '#64748b', 'Crew cleared!');
@@ -2179,7 +2271,6 @@ export class GateScene {
       }
 
       if (p.state === 'entering' || p.state === 'queue') {
-        // Hybrid movement: walk continuously down the concourse, then pause briefly at the front check line
         const walkersAhead = this.passengers.filter(
           (o) =>
             o.id !== p.id &&
@@ -2187,37 +2278,33 @@ export class GateScene {
             o.z > p.z &&
             Math.abs(o.x - p.x) < 0.9,
         );
-        const minGapZ = walkersAhead.length > 0
-          ? Math.min(...walkersAhead.map((o) => o.z)) - 0.92
-          : 4.85;
+        const minGapZ =
+          walkersAhead.length > 0
+            ? Math.min(...walkersAhead.map((o) => o.z)) - 0.96
+            : 4.85;
         const stopZ = Math.min(4.85, minGapZ);
 
         const paceMult =
           (this.finalRushActive ? 1.18 : 1.0) *
           (this.stage.twist === 'rush_hour' && this.twistActiveTimer > 0 ? 1.2 : 1.0) *
-          (p.kind === 'vip' ? 1.14 : 1.0);
-        const walkStep = this.stage.walkSpeed * 0.44 * p.speedMult * paceMult * dt;
+          (p.kind === 'vip' ? 1.12 : 1.0);
+        const walkStep = this.stage.walkSpeed * 0.42 * p.speedMult * paceMult * dt;
 
-        // Gentle drift toward their natural lane x
+        const prevX = p.x;
         p.x += (p.jitterX - p.x) * Math.min(1, dt * 2.5);
 
         if (p.z < stopZ - 0.04) {
           p.z = Math.min(stopZ, p.z + walkStep);
           p.state = 'entering';
-          p.visual.spriteMesh.position.y =
-            p.visual.baseY + Math.abs(Math.sin(p.bobPhase * 2.6)) * 0.14;
+          this.animatePassengerStride(p, true, p.x - prevX, 1);
         } else {
-          // Reached the front boarding check line (or waiting behind someone at the line) -> brief pause!
           p.state = 'queue';
           const urgent = p.patience / p.patienceMax < 0.4;
-          const idleBounce = urgent
-            ? Math.abs(Math.sin(this.elapsed * 12)) * 0.15
-            : Math.sin(p.bobPhase) * 0.035;
-          p.visual.spriteMesh.position.y = p.visual.baseY + idleBounce;
+          this.animatePassengerStride(p, false, 0, 1, urgent);
         }
         p.visual.group.position.set(p.x, p.y, p.z);
 
-        // Late Boarding Pass auto-reveal halfway down the concourse (causes brief delay!)
+        // Late Boarding Pass auto-reveal halfway down the concourse
         if (!p.revealed && p.z >= 0.45) {
           p.revealed = true;
           audio.playMysteryReveal();
@@ -2225,7 +2312,6 @@ export class GateScene {
           this.addPopup(p.x, 1.85, p.z, `Pass: ${p.city}!`, '#8a4df5', 'Late reveal!');
         }
 
-        // Patience ticks down once paused at the front check line (or slowly for impatient VIPs while walking)
         if (p.state === 'queue') {
           p.patience -= dt * patienceDrainMult * (p.kind === 'vip' ? 1.25 : 1.0);
           if (p.patience <= 0) {
@@ -2244,16 +2330,17 @@ export class GateScene {
       }
 
       if (p.state === 'walking') {
-        p.walkT += dt * 1.45 * p.speedMult * expressMult;
+        p.walkT += dt * 1.35 * p.speedMult * expressMult;
         const t = Math.min(1, p.walkT);
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-        p.x = p.walkStartX + (p.walkEndX - p.walkStartX) * ease;
-        p.z = p.walkStartZ + (p.walkEndZ - p.walkStartZ) * ease;
+        const dx = p.walkEndX - p.walkStartX;
+        const dz = p.walkEndZ - p.walkStartZ;
+        p.x = p.walkStartX + dx * ease;
+        p.z = p.walkStartZ + dz * ease;
         p.visual.group.position.set(p.x, p.y, p.z);
-        p.visual.spriteMesh.position.y = p.visual.baseY + Math.abs(Math.sin(p.bobPhase)) * 0.16;
+        this.animatePassengerStride(p, true, dx, dz);
 
         if (t >= 1) {
-          // Pause briefly at the boarding counter desk while the Gate Agent scans their pass!
           p.state = 'scanning';
           p.scanTimer = 0.5;
           if (p.targetGate) {
@@ -2265,13 +2352,12 @@ export class GateScene {
 
       if (p.state === 'scanning') {
         p.scanTimer -= dt;
-        // Friendly subtle bob while showing boarding pass to the Gate Agent
-        p.visual.spriteMesh.position.y = p.visual.baseY + Math.sin(this.elapsed * 14) * 0.04;
+        const dirX = p.targetGate?.xDir ?? 1;
+        this.animatePassengerStride(p, false, dirX, 0);
         if (p.scanTimer <= 0) {
           if (p.wrongGate || !p.targetGate) {
             toRemove.push(p);
           } else {
-            // Agent waved them through! Walk around counter into the waiting lounge seat
             const g = p.targetGate;
             p.state = 'to_seat';
             p.walkT = 0;
@@ -2285,32 +2371,34 @@ export class GateScene {
       }
 
       if (p.state === 'to_seat') {
-        p.walkT += dt * 1.9 * p.speedMult;
+        p.walkT += dt * 1.85 * p.speedMult;
         const t = Math.min(1, p.walkT);
-        p.x = p.walkStartX + (p.walkEndX - p.walkStartX) * t;
-        p.z = p.walkStartZ + (p.walkEndZ - p.walkStartZ) * t;
+        const dx = p.walkEndX - p.walkStartX;
+        const dz = p.walkEndZ - p.walkStartZ;
+        p.x = p.walkStartX + dx * t;
+        p.z = p.walkStartZ + dz * t;
         p.visual.group.position.set(p.x, p.y, p.z);
-        p.visual.spriteMesh.position.y = p.visual.baseY + Math.abs(Math.sin(p.bobPhase)) * 0.12;
+        this.animatePassengerStride(p, true, dx, dz);
         if (t >= 1) {
           p.state = 'seated';
           audio.playSit();
-          p.visual.spriteMesh.position.y = p.visual.baseY * 0.88;
+          this.animatePassengerStride(p, false, 0, 1);
+          p.visual.bodyPivot.position.y = 0.02;
         }
         continue;
       }
 
       if (p.state === 'seated') {
-        // Seated happily in gate waiting area until flight departs
-        p.visual.spriteMesh.position.y = p.visual.baseY * 0.9 + Math.sin(p.bobPhase) * 0.03;
+        p.visual.bodyPivot.position.y = 0.02 + Math.sin(this.elapsed * 2.8 + p.id) * 0.015;
         continue;
       }
 
       if (p.state === 'boarding') {
-        // Walking out into the jetbridge to board!
         p.walkT += dt * 1.4;
         const dir = p.targetGate?.xDir ?? 1;
         p.x += dir * dt * 3.8;
         p.visual.group.position.set(p.x, p.y, p.z);
+        this.animatePassengerStride(p, true, dir, 0);
         p.visual.group.scale.setScalar(Math.max(0.05, 1 - p.walkT * 0.9));
         if (p.walkT >= 1) toRemove.push(p);
         continue;
@@ -2331,6 +2419,7 @@ export class GateScene {
         p.walkT += dt * 1.6;
         p.z -= dt * 3.8;
         p.visual.group.position.set(p.x, p.y, p.z);
+        this.animatePassengerStride(p, true, 0, -1);
         p.visual.group.scale.setScalar(Math.max(0.05, 1 - p.walkT));
         if (p.walkT >= 1) toRemove.push(p);
       }
