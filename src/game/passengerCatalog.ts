@@ -27,8 +27,32 @@ export const PASSENGER_SPRITES: PassengerSpriteSpec[] = [
   { id: 'w7', url: 'walk/w7', kind: 'lost', label: 'Late Pass Flyer', speedMult: 0.92, scale: 1.02 },
 ];
 
-export function pickPassengerSprite(kind: PassengerKind): PassengerSpriteSpec {
+const shuffleBags = new Map<PassengerKind, PassengerSpriteSpec[]>();
+let lastPickedSpriteId = '';
+
+function refillBag(kind: PassengerKind): PassengerSpriteSpec[] {
   const pool = PASSENGER_SPRITES.filter((p) => p.kind === kind);
-  if (pool.length === 0) return PASSENGER_SPRITES[0];
-  return pool[Math.floor(Math.random() * pool.length)];
+  const copy = [...pool];
+  // Fisher-Yates shuffle
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  // Avoid repeating the very last spawned character across bag refills
+  if (copy.length > 1 && copy[copy.length - 1].id === lastPickedSpriteId) {
+    [copy[0], copy[copy.length - 1]] = [copy[copy.length - 1], copy[0]];
+  }
+  shuffleBags.set(kind, copy);
+  return copy;
+}
+
+export function pickPassengerSprite(kind: PassengerKind): PassengerSpriteSpec {
+  let bag = shuffleBags.get(kind);
+  if (!bag || bag.length === 0) {
+    bag = refillBag(kind);
+  }
+  if (bag.length === 0) return PASSENGER_SPRITES[0];
+  const picked = bag.pop()!;
+  lastPickedSpriteId = picked.id;
+  return picked;
 }

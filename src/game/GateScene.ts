@@ -473,6 +473,8 @@ export class GateScene {
   private elapsed = 0;
   private hudEmitAccum = 0;
   private lastGateId = '';
+  private introSpawned = false;
+  private lastWasStaff = false;
 
   // Express Lane power-up (golden calm + sprint)
   private expressPoints = 0;
@@ -859,6 +861,8 @@ export class GateScene {
     this.bannerText = null;
     this.bannerClearTimer = 0;
     this.lastGateId = '';
+    this.introSpawned = false;
+    this.lastWasStaff = false;
 
     this.emitHud();
   }
@@ -1386,14 +1390,40 @@ export class GateScene {
     this.lastGateId = gate.def.id;
 
     let kind: PassengerKind = 'normal';
-    const specials = this.stage.specialPool.filter((k) => k !== 'normal');
-    if (specials.length > 0) {
-      if (this.stage.introduces && this.spawnedCount === 2) {
-        kind = this.stage.introduces;
-      } else if (this.spawnedCount >= 1 && Math.random() < (this.finalRushActive ? 0.42 : 0.34)) {
-        kind = specials[Math.floor(Math.random() * specials.length)];
+    const hasBgCrewOnScreen = this.passengers.some((x) => x.state === 'crew' || x.state === 'crew_clear');
+    const pool = this.stage.specialPool;
+    const nonStaffSpecials = pool.filter(
+      (k) => k !== 'normal' && k !== 'crew' && k !== 'crew_flight',
+    );
+
+    if (!this.introSpawned && this.stage.introduces && this.spawnedCount === 2) {
+      this.introSpawned = true;
+      kind = this.stage.introduces;
+    } else if (this.spawnedCount >= 1) {
+      const roll = Math.random();
+      if (
+        !this.lastWasStaff &&
+        !hasBgCrewOnScreen &&
+        pool.includes('crew') &&
+        roll < 0.09
+      ) {
+        kind = 'crew';
+      } else if (
+        !this.lastWasStaff &&
+        pool.includes('crew_flight') &&
+        roll >= 0.09 &&
+        roll < 0.17
+      ) {
+        kind = 'crew_flight';
+      } else if (
+        nonStaffSpecials.length > 0 &&
+        roll >= 0.17 &&
+        roll < (this.finalRushActive ? 0.44 : 0.36)
+      ) {
+        kind = nonStaffSpecials[Math.floor(Math.random() * nonStaffSpecials.length)];
       }
     }
+    this.lastWasStaff = kind === 'crew' || kind === 'crew_flight';
 
     const spriteSpec = pickPassengerSprite(kind);
     const visual = buildPassengerStandee(spriteSpec.url, kind, spriteSpec.scale);
