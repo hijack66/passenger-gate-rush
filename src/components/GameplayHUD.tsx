@@ -12,6 +12,7 @@ interface GameplayHUDProps {
   onPause: () => void;
   onGateTap: (gateId: string) => void;
   onPassengerTap: (id: number) => void;
+  onPassengerHover: (id: number | null) => void;
   onSendSecurity: () => void;
   onActivateExpress: () => void;
 }
@@ -24,6 +25,7 @@ export function GameplayHUD({
   onPause,
   onGateTap,
   onPassengerTap,
+  onPassengerHover,
   onSendSecurity,
   onActivateExpress,
 }: GameplayHUDProps) {
@@ -166,38 +168,47 @@ export function GameplayHUD({
         </button>
       ))}
 
-      {/* Projected Passenger Destination Badges (displayed underneath each passenger!) */}
+      {/* Projected Passenger Destination Bubbles (clean above-head card on hover/active; compact chip otherwise) */}
       {hud.tags.map((tag) => {
         if (!tag.visible) return null;
         return (
           <button
             key={tag.id}
             type="button"
-            className={`pax-tag kind-${tag.kind} ${tag.selected ? 'selected' : ''} ${tag.asleep ? 'asleep' : ''} ${!tag.revealed ? 'hidden-pass' : ''} mood-${tag.mood}`}
+            className={`pax-tag kind-${tag.kind} ${tag.expanded ? 'expanded' : 'compact'} ${tag.selected ? 'selected' : ''} ${tag.hovered ? 'hovered' : ''} ${!tag.revealed ? 'hidden-pass' : ''} mood-${tag.mood}`}
             style={{
               left: `${tag.x}px`,
               top: `${tag.y}px`,
-              transform: `translate(-50%, 0%) scale(${tag.scale})`,
+              transform: `translate(-50%, -100%) scale(${tag.scale})`,
               '--tag-col':
-                tag.asleep
-                  ? '#6366f1'
-                  : !tag.revealed
-                    ? '#8a4df5'
-                    : tag.format === 'flight' || tag.format === 'flag'
-                      ? '#1b1f3e'
-                      : tag.color,
+                !tag.revealed
+                  ? '#8a4df5'
+                  : tag.format === 'flight' || tag.format === 'flag'
+                    ? '#1b1f3e'
+                    : tag.color,
               '--tag-text':
-                tag.asleep || !tag.revealed || tag.format === 'flight' || tag.format === 'flag'
+                !tag.revealed || tag.format === 'flight' || tag.format === 'flag'
                   ? '#ffffff'
                   : tag.textColor,
             } as React.CSSProperties}
             disabled={!isInteractive}
             onClick={() => onPassengerTap(tag.id)}
+            onMouseEnter={() => onPassengerHover(tag.id)}
+            onMouseLeave={() => onPassengerHover(null)}
           >
-            {tag.kind === 'vip' && <span className="pt-crown">★ VIP 2×</span>}
+            {tag.expanded && tag.kind === 'vip' && <span className="pt-crown">★ VIP 2×</span>}
 
             <div className="pt-main">
-              {!tag.revealed ? (
+              {!tag.expanded ? (
+                /* Super-clean compact non-overlapping indicator — hover or tap to expand! */
+                !tag.revealed ? (
+                  <span className="pt-mini">?</span>
+                ) : tag.kind === 'crew' ? (
+                  <span className="pt-mini">✈</span>
+                ) : (
+                  <CountryFlag flag={tag.flag} size={15} />
+                )
+              ) : !tag.revealed ? (
                 <span className="pt-special">⏳ CHECKING PASS…</span>
               ) : tag.kind === 'crew' ? (
                 <span className="pt-special">✈ CREW · PASS</span>
@@ -217,7 +228,7 @@ export function GameplayHUD({
               )}
             </div>
 
-            {tag.state === 'queue' && tag.kind !== 'crew' && (
+            {tag.expanded && tag.state === 'queue' && tag.kind !== 'crew' && (
               <div className="pt-patience-track">
                 <div
                   className={`pt-patience-fill mood-${tag.mood}`}

@@ -317,6 +317,9 @@ export function App() {
               audio.unlock();
               sceneRef.current?.selectPassenger(id);
             }}
+            onPassengerHover={(id) => {
+              sceneRef.current?.setHoveredPassenger(id);
+            }}
             onSendSecurity={() => {
               audio.unlock();
               sceneRef.current?.sendActiveToSecurity();

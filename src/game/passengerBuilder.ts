@@ -94,7 +94,7 @@ export function buildPassengerStandee(
 
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(1.05, 0.72, 1);
+  shadow.scale.set(0.84, 0.58, 1);
   shadow.position.y = 0.025;
   group.add(shadow);
 
@@ -102,7 +102,7 @@ export function buildPassengerStandee(
   const haloColor = HALO_COLORS[kind];
   if (haloColor) {
     halo = new THREE.Mesh(
-      new THREE.RingGeometry(0.58, 0.78, 28),
+      new THREE.RingGeometry(0.46, 0.62, 28),
       new THREE.MeshBasicMaterial({
         color: haloColor,
         side: THREE.DoubleSide,
@@ -135,7 +135,7 @@ export function buildPassengerStandee(
     tex.needsUpdate = true;
   });
 
-  const maxH = 2.02 * scaleMult;
+  const maxH = 1.58 * scaleMult;
   const frameW = maxH * (220 / 260); // exact frame cell aspect ratio!
   const spriteMat = new THREE.MeshBasicMaterial({
     map: tex,

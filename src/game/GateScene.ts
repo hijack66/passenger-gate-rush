@@ -45,6 +45,9 @@ interface GateRuntime {
   floorStickerMat: THREE.MeshBasicMaterial;
   agent: GateAgentVisualHandle;
   agentBounce: number;
+  doorL: THREE.Mesh;
+  doorR: THREE.Mesh;
+  doorOpen: number;
   signAnchor: THREE.Vector3;
   planeGroup: THREE.Group;
   planeBaseX: number;
@@ -514,8 +517,9 @@ export class GateScene {
   private twistActiveTimer = 0;
   private endlessMilestone = 12;
 
-  // Selection & pointer dragging
+  // Selection, hover & pointer dragging
   private selectedId: number | null = null;
+  private hoveredPassengerId: number | null = null;
   private draggingPassenger: ActivePassenger | null = null;
   private dragStartX = 0;
   private dragStartY = 0;
@@ -1013,16 +1017,54 @@ export class GateScene {
       agent.group.position.set(xDir * 0.48, 0.42, 0.05);
       counterGroup.add(agent.group);
 
-      // Gate boarding lounge bench behind the counter
+      // Realistic Airport Sliding Glass Boarding Entrance right behind the counter!
+      const glassDoorFrame = new THREE.Group();
+      glassDoorFrame.position.set(xDir * 0.95, 0, 0);
+
+      // Brushed-steel doorway pillars & top transom beam
+      [-0.95, 0.95].forEach((pz) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.05, 0.18), steelMat);
+        post.position.set(0, 1.02, pz);
+        post.castShadow = true;
+        addInkOutline(post);
+        glassDoorFrame.add(post);
+      });
+      const transom = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 2.15), archMat);
+      transom.position.set(0, 2.08, 0);
+      transom.castShadow = true;
+      addInkOutline(transom);
+      glassDoorFrame.add(transom);
+
+      // Two translucent automatic sliding glass door panels with vertical steel handles
+      const boardGlassMat = new THREE.MeshStandardMaterial({
+        color: '#bae6fd',
+        transparent: true,
+        opacity: 0.52,
+        roughness: 0.1,
+        metalness: 0.25,
+      });
+      const doorL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.88, 0.86), boardGlassMat);
+      doorL.position.set(0, 0.95, -0.45);
+      addInkOutline(doorL);
+      glassDoorFrame.add(doorL);
+
+      const doorR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.88, 0.86), boardGlassMat);
+      doorR.position.set(0, 0.95, 0.45);
+      addInkOutline(doorR);
+      glassDoorFrame.add(doorR);
+
+      counterGroup.add(glassDoorFrame);
+
+      // Gate boarding lounge bench beyond the glass doors
       const loungeBench = buildAirportProp('prop_7', 1.75);
-      loungeBench.position.set(xDir * 1.45, 0.01, -0.85);
+      loungeBench.position.set(xDir * 1.9, 0.01, -0.85);
       counterGroup.add(loungeBench);
 
       this.gatesGroup.add(counterGroup);
 
       // Parked cartoon airliner visible outside each gate on the tarmac!
       const planeGroup = buildAirplaneProp(3.15);
-      const planeBaseX = xDir * 8.45;
+      const planeBaseX = xDir * 8.95;
       const planeBaseZ = z - 0.15;
       planeGroup.position.set(planeBaseX, 0.02, planeBaseZ);
       if (xDir < 0) planeGroup.scale.x = -1;
@@ -1054,7 +1096,10 @@ export class GateScene {
         floorStickerMat,
         agent,
         agentBounce: 0,
-        signAnchor: new THREE.Vector3(xDir * 5.25, 3.55, z),
+        doorL,
+        doorR,
+        doorOpen: 0,
+        signAnchor: new THREE.Vector3(xDir * 5.95, 3.45, z),
         planeGroup,
         planeBaseX,
         planeBaseZ,
@@ -1069,21 +1114,31 @@ export class GateScene {
     while (this.propsGroup.children.length > 0) {
       this.propsGroup.remove(this.propsGroup.children[0]);
     }
-    // Rich airport terminal furnishings: Departures board, check-in desks, plants, benches, signposts
+    // Lively, realistic airport terminal facilities — shops, café, duty-free, vending, benches & plants!
     const placements: Array<{ id: string; x: number; z: number; size: number }> = [
-      { id: 'prop_8', x: -3.7, z: -4.65, size: 2.35 }, // Departures board
-      { id: 'prop_10', x: -2.25, z: -4.6, size: 1.5 }, // Potted terminal plant
-      { id: 'prop_10', x: 2.35, z: -4.6, size: 1.5 }, // Potted terminal plant
-      { id: 'prop_5', x: -6.2, z: -4.2, size: 2.05 }, // Info / Check-in counter
-      { id: 'prop_9', x: 2.8, z: 5.55, size: 1.65 }, // Gate signpost
-      { id: 'prop_3', x: -3.0, z: 5.55, size: 1.45 }, // Luggage trolley
-      { id: 'prop_10', x: -5.2, z: 5.4, size: 1.45 }, // Corner plant
-      { id: 'prop_10', x: 5.2, z: 5.4, size: 1.45 }, // Corner plant
+      // Upper terminal concourse shops & departures
+      { id: 'shop_cafe', x: -6.9, z: -4.55, size: 2.55 }, // Cozy Airport Coffee Shop
+      { id: 'prop_8', x: -3.55, z: -4.75, size: 2.25 }, // Departures Board
+      { id: 'prop_10', x: -2.15, z: -4.65, size: 1.35 }, // Potted Plant
+      { id: 'prop_10', x: 2.2, z: -4.65, size: 1.35 }, // Potted Plant
+      { id: 'shop_dutyfree', x: 6.85, z: -4.55, size: 2.55 }, // Duty-Free Store
+      { id: 'shop_vending', x: 5.05, z: -4.65, size: 1.45 }, // Snack & Drink Vending Machine
+
+      // Lower terminal lounge, gift shop, newsstand, info desk & seating areas
+      { id: 'shop_gift', x: -6.9, z: 5.45, size: 2.45 }, // Gift & Souvenir Shop
+      { id: 'shop_news', x: 6.9, z: 5.45, size: 2.45 }, // Airport Newsstand / Bookstore
+      { id: 'shop_info', x: -3.35, z: 5.75, size: 1.75 }, // Blue Information Booth
+      { id: 'prop_9', x: 3.05, z: 5.65, size: 1.6 }, // Directional Gate Signpost
+      { id: 'prop_3', x: -1.95, z: 5.85, size: 1.25 }, // Luggage Push Trolley
+      { id: 'prop_10', x: -5.15, z: 5.65, size: 1.35 }, // Lower Left Plant
+      { id: 'prop_10', x: 5.15, z: 5.65, size: 1.35 }, // Lower Right Plant
     ];
     if (stage.gates.length <= 4) {
       placements.push(
-        { id: 'prop_7', x: -4.4, z: 4.5, size: 1.85 }, // Waiting lounge bench
-        { id: 'prop_7', x: 4.4, z: 4.5, size: 1.85 }, // Waiting lounge bench
+        { id: 'prop_7', x: -4.55, z: 4.35, size: 1.85 }, // Waiting Lounge Bench Left
+        { id: 'prop_7', x: 4.55, z: 4.35, size: 1.85 }, // Waiting Lounge Bench Right
+        { id: 'prop_7', x: -4.85, z: -2.4, size: 1.7 }, // Upper Waiting Bench Left
+        { id: 'prop_7', x: 4.85, z: -2.4, size: 1.7 }, // Upper Waiting Bench Right
       );
     }
     for (const p of placements) {
@@ -1186,6 +1241,13 @@ export class GateScene {
     const p = this.passengers.find((x) => x.id === id);
     if (!p) return;
     this.interactWithPassenger(p);
+  }
+
+  public setHoveredPassenger(id: number | null): void {
+    if (this.hoveredPassengerId !== id) {
+      this.hoveredPassengerId = id;
+      this.emitHud();
+    }
   }
 
   private interactWithPassenger(p: ActivePassenger): void {
@@ -1767,21 +1829,49 @@ export class GateScene {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (this.phase !== 'active' || !this.draggingPassenger) return;
-    const dx = e.clientX - this.dragStartX;
-    const dy = e.clientY - this.dragStartY;
-    if (Math.hypot(dx, dy) > 12) this.dragMoved = true;
+    if (this.phase !== 'active') return;
+    if (this.draggingPassenger) {
+      const dx = e.clientX - this.dragStartX;
+      const dy = e.clientY - this.dragStartY;
+      if (Math.hypot(dx, dy) > 12) this.dragMoved = true;
 
-    if (Math.abs(dx) > 28) {
-      const side: 'left' | 'right' = dx < 0 ? 'left' : 'right';
-      const cands = this.gates.filter((g) => g.def.side === side);
-      if (cands.length > 0) {
-        cands.sort((a, b) => Math.abs(a.z - this.draggingPassenger!.z) - Math.abs(b.z - this.draggingPassenger!.z));
-        this.hoveredGateId = cands[0].def.id;
+      if (Math.abs(dx) > 28) {
+        const side: 'left' | 'right' = dx < 0 ? 'left' : 'right';
+        const cands = this.gates.filter((g) => g.def.side === side);
+        if (cands.length > 0) {
+          cands.sort((a, b) => Math.abs(a.z - this.draggingPassenger!.z) - Math.abs(b.z - this.draggingPassenger!.z));
+          this.hoveredGateId = cands[0].def.id;
+        }
+      } else {
+        this.hoveredGateId = null;
       }
-    } else {
-      this.hoveredGateId = null;
+      return;
     }
+
+    // Hovering over a passenger in the 3D scene reveals their full destination bubble above their head
+    this.setNDC(e.clientX, e.clientY);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const interactable = this.passengers.filter(
+      (p) => p.state === 'queue' || p.state === 'entering' || p.state === 'crew',
+    );
+    const hits = this.raycaster.intersectObjects(
+      interactable.map((p) => p.visual.group),
+      true,
+    );
+    let nextHover: number | null = null;
+    if (hits.length > 0) {
+      const hitObj = hits[0].object;
+      const found = interactable.find((p) => {
+        let cur: THREE.Object3D | null = hitObj;
+        while (cur) {
+          if (cur === p.visual.group) return true;
+          cur = cur.parent;
+        }
+        return false;
+      });
+      if (found) nextHover = found.id;
+    }
+    this.hoveredPassengerId = nextHover;
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -2119,6 +2209,12 @@ export class GateScene {
       g.agent.group.position.y = 0.42 + idleBob + scanWave * 0.14;
       g.agent.spriteMesh.rotation.z = g.xDir * scanWave * 0.14;
 
+      // Sliding glass boarding doors smoothly part as passengers walk through to the waiting lounge!
+      g.doorOpen = Math.max(0, g.doorOpen - dt * 1.15);
+      const doorSlide = Math.min(1, g.doorOpen * 1.4) * 0.52;
+      g.doorL.position.z = -0.45 - doorSlide;
+      g.doorR.position.z = 0.45 + doorSlide;
+
       const beamMat = g.agent.scannerBeam.material as THREE.MeshBasicMaterial;
       if (g.agentBounce > 0.05) {
         beamMat.color.set(g.pulseWrong > 0 ? '#ef2c56' : '#4ade80');
@@ -2234,16 +2330,10 @@ export class GateScene {
     }
 
     for (const p of this.passengers) {
-      const isStriding =
-        p.state === 'entering' ||
-        p.state === 'walking' ||
-        p.state === 'to_seat' ||
-        p.state === 'crew' ||
-        p.state === 'boarding';
-      p.bobPhase += dt * (isStriding ? 9.5 : 3.2) * p.speedMult;
-
       if (p.state === 'crew') {
-        p.z += dt * this.stage.walkSpeed * 0.56 * p.speedMult;
+        const dz = dt * this.stage.walkSpeed * 0.65 * p.speedMult;
+        p.z += dz;
+        p.bobPhase += dz * 4.2;
         p.visual.group.position.set(p.x, p.y, p.z);
         this.animatePassengerStride(p, true, 0, 1);
         if (p.z > 5.4) {
@@ -2262,25 +2352,28 @@ export class GateScene {
             o.id !== p.id &&
             (o.state === 'entering' || o.state === 'queue') &&
             o.z > p.z &&
-            Math.abs(o.x - p.x) < 0.9,
+            Math.abs(o.x - p.x) < 0.85,
         );
         const minGapZ =
           walkersAhead.length > 0
-            ? Math.min(...walkersAhead.map((o) => o.z)) - 0.96
+            ? Math.min(...walkersAhead.map((o) => o.z)) - 0.92
             : 4.85;
         const stopZ = Math.min(4.85, minGapZ);
 
         const paceMult =
-          (this.finalRushActive ? 1.18 : 1.0) *
-          (this.stage.twist === 'rush_hour' && this.twistActiveTimer > 0 ? 1.2 : 1.0) *
-          (p.kind === 'vip' ? 1.12 : 1.0);
-        const walkStep = this.stage.walkSpeed * 0.42 * p.speedMult * paceMult * dt;
+          (this.finalRushActive ? 1.14 : 1.0) *
+          (this.stage.twist === 'rush_hour' && this.twistActiveTimer > 0 ? 1.16 : 1.0) *
+          (p.kind === 'vip' ? 1.08 : 1.0);
+        const walkStep = this.stage.walkSpeed * 0.45 * p.speedMult * paceMult * dt;
 
         const prevX = p.x;
-        p.x += (p.jitterX - p.x) * Math.min(1, dt * 2.5);
+        const prevZ = p.z;
+        p.x += (p.jitterX - p.x) * Math.min(1, dt * 2.2);
 
         if (p.z < stopZ - 0.04) {
           p.z = Math.min(stopZ, p.z + walkStep);
+          const distMoved = Math.hypot(p.x - prevX, p.z - prevZ);
+          p.bobPhase += distMoved * 4.4;
           p.state = 'entering';
           this.animatePassengerStride(p, true, p.x - prevX, 1);
         } else {
@@ -2299,7 +2392,7 @@ export class GateScene {
         }
 
         if (p.state === 'queue') {
-          p.patience -= dt * patienceDrainMult * (p.kind === 'vip' ? 1.25 : 1.0);
+          p.patience -= dt * patienceDrainMult * (p.kind === 'vip' ? 1.2 : 1.0);
           if (p.patience <= 0) {
             p.state = 'leaving';
             p.walkT = 0;
@@ -2316,13 +2409,16 @@ export class GateScene {
       }
 
       if (p.state === 'walking') {
-        p.walkT += dt * 1.35 * p.speedMult * expressMult;
+        const prevX = p.x;
+        const prevZ = p.z;
+        p.walkT += dt * 0.95 * p.speedMult * expressMult;
         const t = Math.min(1, p.walkT);
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
         const dx = p.walkEndX - p.walkStartX;
         const dz = p.walkEndZ - p.walkStartZ;
         p.x = p.walkStartX + dx * ease;
         p.z = p.walkStartZ + dz * ease;
+        p.bobPhase += Math.hypot(p.x - prevX, p.z - prevZ) * 4.2;
         p.visual.group.position.set(p.x, p.y, p.z);
         this.animatePassengerStride(p, true, dx, dz);
 
@@ -2344,25 +2440,30 @@ export class GateScene {
           if (p.wrongGate || !p.targetGate) {
             toRemove.push(p);
           } else {
+            // Glass boarding doors slide open as passenger walks through to the waiting lounge!
             const g = p.targetGate;
+            g.doorOpen = 1.25;
             p.state = 'to_seat';
             p.walkT = 0;
             p.walkStartX = p.x;
             p.walkStartZ = p.z;
-            p.walkEndX = g.xDir * (6.25 + (p.seatIndex % 3) * 0.42);
-            p.walkEndZ = g.z + (p.seatIndex % 2 === 0 ? -0.58 : 0.35);
+            p.walkEndX = g.xDir * (6.95 + (p.seatIndex % 3) * 0.36);
+            p.walkEndZ = g.z + (p.seatIndex % 2 === 0 ? -0.58 : 0.32);
           }
         }
         continue;
       }
 
       if (p.state === 'to_seat') {
-        p.walkT += dt * 1.85 * p.speedMult;
+        const prevX = p.x;
+        const prevZ = p.z;
+        p.walkT += dt * 1.15 * p.speedMult;
         const t = Math.min(1, p.walkT);
         const dx = p.walkEndX - p.walkStartX;
         const dz = p.walkEndZ - p.walkStartZ;
         p.x = p.walkStartX + dx * t;
         p.z = p.walkStartZ + dz * t;
+        p.bobPhase += Math.hypot(p.x - prevX, p.z - prevZ) * 4.2;
         p.visual.group.position.set(p.x, p.y, p.z);
         this.animatePassengerStride(p, true, dx, dz);
         if (t >= 1) {
@@ -2380,9 +2481,11 @@ export class GateScene {
       }
 
       if (p.state === 'boarding') {
-        p.walkT += dt * 1.4;
+        p.walkT += dt * 1.3;
         const dir = p.targetGate?.xDir ?? 1;
-        p.x += dir * dt * 3.8;
+        const stepX = dir * dt * 3.0;
+        p.x += stepX;
+        p.bobPhase += Math.abs(stepX) * 4.2;
         p.visual.group.position.set(p.x, p.y, p.z);
         this.animatePassengerStride(p, true, dir, 0);
         p.visual.group.scale.setScalar(Math.max(0.05, 1 - p.walkT * 0.9));
@@ -2402,8 +2505,10 @@ export class GateScene {
       }
 
       if (p.state === 'leaving') {
-        p.walkT += dt * 1.6;
-        p.z -= dt * 3.8;
+        p.walkT += dt * 1.4;
+        const dz = dt * 2.8;
+        p.z -= dz;
+        p.bobPhase += dz * 4.2;
         p.visual.group.position.set(p.x, p.y, p.z);
         this.animatePassengerStride(p, true, 0, -1);
         p.visual.group.scale.setScalar(Math.max(0.05, 1 - p.walkT));
@@ -2462,15 +2567,21 @@ export class GateScene {
       ) {
         continue;
       }
-      const pt = this.projectPoint(p.x, 0.04, p.z + 0.55);
+      const isSelected = p.id === activeSel?.id;
+      const isHovered = p.id === this.hoveredPassengerId;
+      // Clean zero-overlap design: full destination card pops ABOVE head for hovered/selected/front passenger!
+      const expanded = isHovered || isSelected || p.id === frontId;
+      const pt = this.projectPoint(p.x, expanded ? 1.85 : 1.52, p.z);
       const ratio = Math.max(0, Math.min(1, p.patience / p.patienceMax));
       tags.push({
         id: p.id,
         x: pt.x,
         y: pt.y,
-        scale: p.id === activeSel?.id ? 1.06 : 0.94,
+        scale: isHovered || isSelected ? 1.04 : 0.92,
         visible: pt.visible,
-        selected: p.id === activeSel?.id,
+        selected: isSelected,
+        hovered: isHovered,
+        expanded,
         isFront: p.id === frontId,
         kind: p.kind,
         format: p.format,

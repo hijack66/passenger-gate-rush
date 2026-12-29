@@ -1167,7 +1167,7 @@ button:disabled {
   color: #7dd3fc;
 }
 
-/* Projected Passenger Destination Pills (underneath each passenger) */
+/* Projected Passenger Destination Pills (above-head bubble on hover/active; compact chip otherwise) */
 .pax-tag {
   position: absolute;
   pointer-events: auto;
@@ -1182,11 +1182,41 @@ button:disabled {
   align-items: center;
   gap: 4px;
   min-width: 92px;
-  transition: box-shadow 0.12s ease;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
-.pax-tag.selected {
+.pax-tag.compact {
+  min-width: 34px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  border-width: 2.5px;
+  box-shadow: 0 3px 0 #1b1f3e;
+  z-index: 3;
+}
+.pax-tag.expanded {
+  z-index: 12;
+}
+.pax-tag.expanded::after {
+  content: '';
+  position: absolute;
+  bottom: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 8px solid #1b1f3e;
+}
+.pt-mini {
+  font-family: var(--font-brand);
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.pax-tag.selected,
+.pax-tag.hovered {
   box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px #1b1f3e, 0 8px 18px rgba(27, 31, 62, 0.32);
-  z-index: 6;
+  z-index: 15;
 }
 .pax-tag.mood-angry {
   border-color: #ef2c56;

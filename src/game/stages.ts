@@ -107,11 +107,11 @@ export const AIRPORTS: AirportStage[] = SEEDS.map((s, idx) => {
   const gateCount =
     stage <= 3 ? 2 : stage <= 5 ? 3 : stage <= 12 ? 4 : stage <= 18 ? 5 : 6;
 
-  const totalPassengers = Math.round(14 + t * 24) + (isBoss ? 4 : 0); // 14 → 42
-  const baseInterval = 2.95 - t * 1.45; // 2.95s → 1.50s (relaxed Stage 1 start!)
-  const spawnInterval = Number((isBoss ? baseInterval * 0.92 : baseInterval).toFixed(2));
-  const walkSpeed = Number((2.35 + t * 2.5).toFixed(2)); // 2.35 → 4.85 smooth ramp
-  const patience = Number((4.0 - t * 1.6).toFixed(1)); // brief front check-line grace (4.0s → 2.4s)
+  const totalPassengers = Math.round(12 + t * 22) + (isBoss ? 4 : 0); // 12 → 38
+  const baseInterval = 3.55 - t * 1.65; // 3.55s → 1.90s (relaxed, fair ramp)
+  const spawnInterval = Number((isBoss ? baseInterval * 0.94 : baseInterval).toFixed(2));
+  const walkSpeed = Number((1.55 + t * 1.6).toFixed(2)); // 1.55 → 3.15 (natural, readable walking speed!)
+  const patience = Number((5.5 - t * 2.1).toFixed(1)); // 5.5s → 3.4s check-line grace
   const seatsPerFlight = stage <= 3 ? 3 : stage <= 12 ? 4 : 5;
   const queueCapacity = stage <= 4 ? 6 : 7;
 
@@ -176,9 +176,9 @@ export const ENDLESS_STAGE: AirportStage = {
   gates: makeGates(4),
   destinations: EXTRA_DESTINATIONS,
   totalPassengers: 9999,
-  spawnInterval: 2.1,
-  walkSpeed: 3.7,
-  patience: 2.8,
+  spawnInterval: 2.75,
+  walkSpeed: 2.15,
+  patience: 4.2,
   seatsPerFlight: 4,
   queueCapacity: 7,
   passFormats: ['color', 'city', 'flight', 'flag'],

@@ -133,6 +133,8 @@ export interface ProjectedPassengerTag {
   scale: number;
   visible: boolean;
   selected: boolean;
+  hovered: boolean;
+  expanded: boolean;
   isFront: boolean;
   kind: PassengerKind;
   format: PassFormat;
