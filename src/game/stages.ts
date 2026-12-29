@@ -18,14 +18,14 @@ interface PaletteSwatch {
   shape: ShapeKind;
 }
 
-// Exact same color & shape palette as Luggage Rush for instant visual family cohesion
+// Signature Duolingo flat geometric color palette
 export const GATE_SWATCHES: PaletteSwatch[] = [
-  { color: '#ef2c56', darkColor: '#b91c40', textColor: '#ffffff', shape: 'circle' },
-  { color: '#ffbf21', darkColor: '#c98c04', textColor: '#1f1b2e', shape: 'triangle' },
-  { color: '#2b82f6', darkColor: '#1b57bd', textColor: '#ffffff', shape: 'square' },
-  { color: '#8a4df5', darkColor: '#612ec2', textColor: '#ffffff', shape: 'star' },
-  { color: '#14b885', darkColor: '#0c825d', textColor: '#ffffff', shape: 'diamond' },
-  { color: '#ff7a29', darkColor: '#c9500a', textColor: '#ffffff', shape: 'hex' },
+  { color: '#FF4B4B', darkColor: '#EA2B2B', textColor: '#ffffff', shape: 'circle' },
+  { color: '#FFC800', darkColor: '#E5A400', textColor: '#3C3C3C', shape: 'triangle' },
+  { color: '#1CB0F6', darkColor: '#1899D6', textColor: '#ffffff', shape: 'square' },
+  { color: '#CE82FF', darkColor: '#A560E8', textColor: '#ffffff', shape: 'star' },
+  { color: '#58CC02', darkColor: '#46A302', textColor: '#ffffff', shape: 'diamond' },
+  { color: '#FF9600', darkColor: '#CC7800', textColor: '#ffffff', shape: 'hex' },
 ];
 
 const GATE_LABELS = ['A1', 'B2', 'C3', 'D4', 'E5', 'F6'];
@@ -198,64 +198,64 @@ export const PASSENGER_DESCRIPTIONS: Record<
     title: 'Terminal Staff',
     badge: 'STAFF',
     text: 'Airport staff passing through — drag/tap to clear faster, or let them walk by with zero penalty!',
-    color: '#334155',
-    sprite: resolveSpriteUrl('icons/w6'),
+    color: '#1CB0F6',
+    sprite: resolveSpriteUrl('icons/w15'),
   },
   crew_flight: {
     title: 'Flight Crew',
     badge: '✈ CREW',
     text: 'Captains & attendants heading to their flight — click or swipe them to their assigned gate!',
-    color: '#1d4ed8',
-    sprite: resolveSpriteUrl('icons/w5'),
+    color: '#1CB0F6',
+    sprite: resolveSpriteUrl('icons/w14'),
   },
   vip: {
     title: 'VIP Traveler',
     badge: '★ VIP 2×',
     text: 'Gold pass & impatient! Seat them quickly for 2× boarding points!',
-    color: '#f59e0b',
-    sprite: resolveSpriteUrl('icons/w4'),
+    color: '#FFC800',
+    sprite: resolveSpriteUrl('icons/w12'),
   },
   sleepy: {
     title: 'Sleepy Flyer',
     badge: 'ZZZ',
     text: 'Dozes off in the queue! Tap them to wake up before directing to a gate.',
-    color: '#6366f1',
-    sprite: resolveSpriteUrl('icons/w3'),
+    color: '#CE82FF',
+    sprite: resolveSpriteUrl('icons/w2'),
   },
   lost: {
     title: 'Late Pass Flyer',
     badge: 'LATE PASS',
     text: 'Fumbles for their boarding pass and shows it late — tap to check early or react fast!',
-    color: '#8a4df5',
-    sprite: resolveSpriteUrl('icons/w7'),
+    color: '#CE82FF',
+    sprite: resolveSpriteUrl('icons/w13'),
   },
   family: {
     title: 'Family Group',
     badge: '2× SEATS',
     text: 'Travels together & fills 2 gate seats for +80 family bonus!',
-    color: '#14b885',
-    sprite: resolveSpriteUrl('icons/w8'),
+    color: '#58CC02',
+    sprite: resolveSpriteUrl('icons/w6'),
   },
   security: {
     title: 'Suspicious Pass',
     badge: 'SECURITY',
     text: 'Invalid passport! Send to Passport Control (tap booth, swipe down, or Space).',
-    color: '#ef2c56',
+    color: '#FF4B4B',
     sprite: resolveSpriteUrl('icons/w9'),
   },
   assist: {
     title: 'Priority Assist',
     badge: 'ASSIST +60',
     text: 'Extra patient traveler — escort smoothly to their gate for +60 bonus!',
-    color: '#0ea5e9',
-    sprite: resolveSpriteUrl('icons/w2'),
+    color: '#1CB0F6',
+    sprite: resolveSpriteUrl('icons/w7'),
   },
   runner: {
     title: 'Last-Call Runner',
     badge: 'HURRY!',
     text: 'Running late with short patience! Route fast for +80 Express bonus!',
-    color: '#ff7a29',
-    sprite: resolveSpriteUrl('icons/w1'),
+    color: '#FF9600',
+    sprite: resolveSpriteUrl('icons/w3'),
   },
 };
 

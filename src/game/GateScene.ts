@@ -117,21 +117,20 @@ export interface GateSceneCallbacks {
   onStageComplete: (result: StageResult) => void;
 }
 
-const CARTOON_INK = '#1b1f3e';
+const CARTOON_INK = '#475569';
 
 let sharedInkEdgeMat: THREE.LineBasicMaterial | null = null;
-let sharedInkBackMat: THREE.MeshBasicMaterial | null = null;
 let sharedToonGradient: THREE.DataTexture | null = null;
 
 function getToonGradient(): THREE.DataTexture {
   if (sharedToonGradient) return sharedToonGradient;
+  // Crisp flat-geometric 3-step Duolingo shading (bright, airy, minimal shadow)
   const data = new Uint8Array([
-    144, 146, 162, 255,
-    192, 196, 212, 255,
-    232, 235, 244, 255,
+    196, 202, 214, 255,
+    236, 240, 246, 255,
     255, 255, 255, 255,
   ]);
-  const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
@@ -140,32 +139,16 @@ function getToonGradient(): THREE.DataTexture {
   return tex;
 }
 
-function addInkOutline(mesh: THREE.Mesh, threshold = 28, backHullScale = 1.07): void {
+function addInkOutline(mesh: THREE.Mesh, threshold = 32, _backHullScale = 1.04): void {
   if (!sharedInkEdgeMat) {
     sharedInkEdgeMat = new THREE.LineBasicMaterial({
       color: CARTOON_INK,
       transparent: true,
-      opacity: 0.92,
-    });
-  }
-  if (!sharedInkBackMat) {
-    sharedInkBackMat = new THREE.MeshBasicMaterial({
-      color: CARTOON_INK,
-      side: THREE.BackSide,
+      opacity: 0.22,
     });
   }
   const type = mesh.geometry.type;
-  if (type === 'CylinderGeometry' || type === 'SphereGeometry' || type === 'ConeGeometry') {
-    const hull = new THREE.Mesh(mesh.geometry, sharedInkBackMat);
-    hull.scale.set(
-      backHullScale,
-      type === 'CylinderGeometry' ? 1.006 : backHullScale,
-      backHullScale,
-    );
-    hull.castShadow = false;
-    hull.receiveShadow = false;
-    mesh.add(hull);
-  } else {
+  if (type !== 'CylinderGeometry' && type !== 'SphereGeometry' && type !== 'ConeGeometry') {
     const edges = new THREE.EdgesGeometry(mesh.geometry, threshold);
     const lines = new THREE.LineSegments(edges, sharedInkEdgeMat);
     lines.renderOrder = 2;
@@ -806,15 +789,23 @@ export class GateScene {
     this.flightCounter = 1 + stage.stage * 7;
     this.destCursor = 0;
 
-    // Theme sky & floor (night_shift dims the sky into deep twilight!)
+    // Bright, airy Duolingo flat-geometric terminal palette (night_shift dims cleanly to slate twilight)
     const isNight = stage.twist === 'night_shift';
-    const bgCol = isNight ? '#1b264f' : stage.theme.bgTop;
+    const regionFloors: Record<string, [string, string, string]> = {
+      'middle-east': ['#E8F8F0', '#DCF2E7', '#D3F3E4'],
+      africa: ['#FFF7E6', '#FDEFD2', '#FCE8C2'],
+      europe: ['#EAF5FF', '#DCEEFF', '#D0E8FF'],
+      americas: ['#F3EEFF', '#E8DFFF', '#DFD3FF'],
+      'asia-pacific': ['#E9FBF7', '#DAF5EF', '#CCF0E8'],
+    };
+    const [flA, flB, skyDay] = regionFloors[stage.region] ?? ['#E8F8F0', '#DCF2E7', '#D3F3E4'];
+    const bgCol = isNight ? '#1E293B' : skyDay;
     this.scene.background = new THREE.Color(bgCol);
-    this.scene.fog = new THREE.Fog(bgCol, 26, 48);
+    this.scene.fog = new THREE.Fog(bgCol, 28, 52);
     this.floorMat.map?.dispose();
     this.floorMat.map = createFloorTileTexture(
-      isNight ? '#2c3d73' : stage.theme.floorA,
-      isNight ? '#243261' : stage.theme.floorB,
+      isNight ? '#29374E' : flA,
+      isNight ? '#233045' : flB,
     );
     this.floorMat.needsUpdate = true;
 

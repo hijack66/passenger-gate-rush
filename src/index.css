@@ -1918,3 +1918,254 @@ button:disabled {
     opacity: 0;
   }
 }
+
+
+/* ============================================================================
+   DUOLINGO TACTILE FLAT-GEOMETRIC UI OVERHAUL
+   Feather Green #58CC02 · Macaw Blue #1CB0F6 · Bee Gold #FFC800 · Cardinal #FF4B4B
+   Chunky 3D-lip pressable buttons, crisp white rounded cards, clean flat hierarchy
+   ============================================================================ */
+:root {
+  --duo-green: #58cc02;
+  --duo-green-dark: #46a302;
+  --duo-blue: #1cb0f6;
+  --duo-blue-dark: #1899d6;
+  --duo-gold: #ffc800;
+  --duo-gold-dark: #e5a400;
+  --duo-red: #ff4b4b;
+  --duo-red-dark: #ea2b2b;
+  --duo-purple: #ce82ff;
+  --duo-purple-dark: #a560e8;
+  --duo-ink: #3c3c3c;
+  --duo-muted: #777777;
+  --duo-border: #e5e5e5;
+  --duo-card: #ffffff;
+}
+
+/* Bright Duolingo Start Screen */
+.start-screen {
+  background: linear-gradient(180deg, #1cb0f6 0%, #58cc02 100%);
+}
+.start-brand-pill {
+  background: #ffffff;
+  color: #46a302;
+  border: 2px solid #e5e5e5;
+  border-bottom: 4px solid #d4d4d4;
+  box-shadow: none;
+}
+
+/* Signature Duolingo Chunky 3D-Lip Buttons */
+.btn-primary,
+.btn-play-hero,
+.btn-start-shift {
+  background: var(--duo-green) !important;
+  color: #ffffff !important;
+  border: 2px solid var(--duo-green-dark) !important;
+  border-bottom: 5px solid var(--duo-green-dark) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  transition: transform 0.08s ease, border-bottom-width 0.08s ease, filter 0.12s ease;
+}
+.btn-primary:hover,
+.btn-play-hero:hover,
+.btn-start-shift:hover {
+  filter: brightness(1.06);
+}
+.btn-primary:active,
+.btn-play-hero:active,
+.btn-start-shift:active {
+  transform: translateY(3px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.btn-secondary,
+.icon-fab {
+  background: #ffffff !important;
+  color: var(--duo-ink) !important;
+  border: 2px solid var(--duo-border) !important;
+  border-bottom: 4px solid #d4d4d4 !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+}
+.btn-secondary:active,
+.icon-fab:active {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+/* Crisp White Duolingo Cards & Modals */
+.modal-card,
+.briefing-card,
+.summary-card,
+.hud-city-pill,
+.hud-progress-wrap,
+.hud-score-pill,
+.mini-dep-board,
+.region-tab,
+.airport-card {
+  background: #ffffff;
+  color: var(--duo-ink);
+  border: 2px solid var(--duo-border) !important;
+  border-bottom: 4px solid #d4d4d4 !important;
+  border-radius: 18px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06) !important;
+}
+
+.airport-card.unlocked {
+  border-color: var(--duo-blue) !important;
+  border-bottom-color: var(--duo-blue-dark) !important;
+}
+.airport-card.cleared {
+  border-color: var(--duo-green) !important;
+  border-bottom-color: var(--duo-green-dark) !important;
+}
+.region-tab.active {
+  background: var(--duo-blue) !important;
+  color: #ffffff !important;
+  border-color: var(--duo-blue-dark) !important;
+  border-bottom-color: var(--duo-blue-dark) !important;
+}
+
+/* Signature Duolingo Lesson-Style Progress Bar */
+.hud-progress-bar {
+  background: #e5e5e5 !important;
+  border: none !important;
+  border-radius: 999px !important;
+  height: 11px !important;
+  overflow: hidden;
+}
+.hud-progress-fill {
+  background: var(--duo-green) !important;
+  border-radius: 999px !important;
+  position: relative;
+}
+.hud-progress-fill::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  right: 6px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+/* Duolingo Tactile Gate Buttons (Desktop + Mobile Bottom Dock) */
+.gate-sign-btn {
+  border: 2px solid var(--gate-dark) !important;
+  border-bottom: 5px solid var(--gate-dark) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1) !important;
+}
+.gate-sign-btn:active {
+  transform: translate(-50%, -50%) translateY(3px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.mobile-gate-dock {
+  background: rgba(255, 255, 255, 0.96);
+  border-top: 2px solid #e5e5e5;
+  backdrop-filter: blur(8px);
+  padding-top: 8px;
+}
+.mgd-btn {
+  border: 2px solid var(--gate-dark) !important;
+  border-bottom: 5px solid var(--gate-dark) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+}
+.mgd-btn:active {
+  transform: translateY(3px) !important;
+  border-bottom-width: 2px !important;
+}
+
+/* Duolingo Speech-Bubble Passenger Destination Tags */
+.pax-tag {
+  border: 2.5px solid #e5e5e5 !important;
+  border-bottom: 4px solid #d4d4d4 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08) !important;
+}
+.pax-tag.selected,
+.pax-tag.hovered {
+  border-color: var(--duo-ink) !important;
+  border-bottom-color: var(--duo-ink) !important;
+}
+.pt-crown {
+  background: var(--duo-gold) !important;
+  color: var(--duo-ink) !important;
+  border: 2px solid var(--duo-gold-dark) !important;
+}
+.pt-badge.crew {
+  background: var(--duo-blue) !important;
+  color: #ffffff !important;
+  border: 2px solid var(--duo-blue-dark) !important;
+}
+
+/* Boarding Pass Hearts / Tickets in Duolingo Gold */
+.bp-ticket {
+  background: var(--duo-gold) !important;
+  color: var(--duo-ink) !important;
+  border: 2px solid var(--duo-gold-dark) !important;
+  border-bottom: 4px solid var(--duo-gold-dark) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+/* Express Lane Power-Up Pill in Duolingo Macaw Blue / Feather Green */
+.express-fab {
+  border: 2px solid #cbd5e1 !important;
+  border-bottom: 4px solid #94a3b8 !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+}
+.express-fab.ready {
+  background: var(--duo-blue) !important;
+  border-color: var(--duo-blue-dark) !important;
+  border-bottom-color: var(--duo-blue-dark) !important;
+  color: #ffffff !important;
+}
+.express-fab.active {
+  background: var(--duo-green) !important;
+  border-color: var(--duo-green-dark) !important;
+  border-bottom-color: var(--duo-green-dark) !important;
+  color: #ffffff !important;
+}
+
+/* Crisp Duolingo Score & Chain Pills */
+.hud-chain-pill {
+  background: var(--duo-gold) !important;
+  color: var(--duo-ink) !important;
+  border: 2px solid var(--duo-gold-dark) !important;
+  border-bottom: 4px solid var(--duo-gold-dark) !important;
+  box-shadow: none !important;
+}
+.mdb-head {
+  background: var(--duo-blue) !important;
+  color: #ffffff !important;
+  border-radius: 10px 10px 0 0;
+}
+
+/* Ensure Start Screen primary CTA is Duolingo Feather Green & Departures TAKEOFF badge has crisp contrast */
+#btn-start-play,
+.start-play-btn {
+  background: var(--duo-green) !important;
+  color: #ffffff !important;
+  border: 2px solid var(--duo-green-dark) !important;
+  border-bottom: 5px solid var(--duo-green-dark) !important;
+  border-radius: 18px !important;
+  box-shadow: none !important;
+}
+#btn-start-play:active,
+.start-play-btn:active {
+  transform: translateY(3px) !important;
+  border-bottom-width: 2px !important;
+}
+.mdb-status.departing {
+  color: #b45309 !important;
+  background: #fef3c7;
+  padding: 1px 5px;
+  border-radius: 6px;
+}
