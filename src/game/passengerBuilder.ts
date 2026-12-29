@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resolveSpriteUrl } from './spriteAssets';
 import type { PassengerKind } from './types';
 
 export interface PassengerVisualHandle {
@@ -20,7 +21,8 @@ const shadowMat = new THREE.MeshBasicMaterial({
   depthWrite: false,
 });
 
-export function getPngTexture(url: string, onDims?: (w: number, h: number) => void): THREE.Texture {
+export function getPngTexture(rawUrl: string, onDims?: (w: number, h: number) => void): THREE.Texture {
+  const url = resolveSpriteUrl(rawUrl);
   const cached = textureCache.get(url);
   if (cached) {
     const dims = aspectCache.get(url);
@@ -49,12 +51,7 @@ export function getPngTexture(url: string, onDims?: (w: number, h: number) => vo
 
 const HALO_COLORS: Partial<Record<PassengerKind, string>> = {
   vip: '#ffcf2e',
-  sleepy: '#818cf8',
   lost: '#a855f7',
-  family: '#14b885',
-  security: '#ef2c56',
-  assist: '#38bdf8',
-  runner: '#ff7a29',
   crew: '#475569',
 };
 
@@ -67,7 +64,7 @@ export function buildPassengerStandee(
 
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.scale.set(1.0, 0.68, 1);
+  shadow.scale.set(1.05, 0.72, 1);
   shadow.position.y = 0.03;
   group.add(shadow);
 
@@ -75,7 +72,7 @@ export function buildPassengerStandee(
   const haloColor = HALO_COLORS[kind];
   if (haloColor) {
     halo = new THREE.Mesh(
-      new THREE.RingGeometry(0.56, 0.74, 28),
+      new THREE.RingGeometry(0.58, 0.78, 28),
       new THREE.MeshBasicMaterial({
         color: haloColor,
         side: THREE.DoubleSide,
@@ -88,25 +85,25 @@ export function buildPassengerStandee(
     group.add(halo);
   }
 
-  const maxWorld = 1.62 * scaleMult;
+  const maxWorld = 1.92 * scaleMult;
   const spriteMat = new THREE.MeshBasicMaterial({
     transparent: true,
     alphaTest: 0.2,
     side: THREE.DoubleSide,
-    color: kind === 'security' ? '#ffe0e8' : '#ffffff',
+    color: '#ffffff',
   });
 
   const spriteMesh = new THREE.Mesh(planeGeo, spriteMat);
   spriteMesh.scale.set(maxWorld * 0.62, maxWorld, 1);
-  spriteMesh.rotation.x = -0.52;
-  spriteMesh.position.set(0, maxWorld * 0.45, 0);
+  spriteMesh.rotation.x = -0.46;
+  spriteMesh.position.set(0, maxWorld * 0.48, 0);
   group.add(spriteMesh);
 
   const handle: PassengerVisualHandle = {
     group,
     spriteMesh,
     halo,
-    baseY: maxWorld * 0.45,
+    baseY: maxWorld * 0.48,
   };
 
   const applyAspect = (iw: number, ih: number) => {
@@ -114,12 +111,12 @@ export function buildPassengerStandee(
     if (iw >= ih) {
       const h = maxWorld * (ih / iw);
       spriteMesh.scale.set(maxWorld, h, 1);
-      handle.baseY = h * 0.46;
+      handle.baseY = h * 0.48;
       spriteMesh.position.y = handle.baseY;
     } else {
       const w = maxWorld * (iw / ih);
       spriteMesh.scale.set(w, maxWorld, 1);
-      handle.baseY = maxWorld * 0.46;
+      handle.baseY = maxWorld * 0.48;
       spriteMesh.position.y = handle.baseY;
     }
   };
@@ -127,22 +124,41 @@ export function buildPassengerStandee(
   spriteMat.map = getPngTexture(spriteUrl, applyAspect);
   spriteMat.needsUpdate = true;
 
-  if (kind === 'security') {
-    const beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 12, 12),
-      new THREE.MeshStandardMaterial({
-        color: '#ff2e55',
-        emissive: '#ff1e42',
-        emissiveIntensity: 1.4,
-        roughness: 0.2,
-      }),
-    );
-    beacon.position.set(0, maxWorld * 0.96, 0.1);
-    group.add(beacon);
-    handle.beacon = beacon;
-  }
-
   return handle;
+}
+
+/** Uniformed Airport Gate Agent sitting behind a boarding counter desk! */
+export function buildGateAgentStandee(agentIndex: number): THREE.Group {
+  const group = new THREE.Group();
+  const maxWorld = 1.52;
+  const mat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    alphaTest: 0.2,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(planeGeo, mat);
+  mesh.scale.set(maxWorld * 0.85, maxWorld, 1);
+  mesh.rotation.x = -0.46;
+  mesh.position.y = maxWorld * 0.46;
+  group.add(mesh);
+
+  const applyAspect = (iw: number, ih: number) => {
+    if (!iw || !ih) return;
+    if (iw >= ih) {
+      const h = maxWorld * (ih / iw);
+      mesh.scale.set(maxWorld, h, 1);
+      mesh.position.y = h * 0.46;
+    } else {
+      const w = maxWorld * (iw / ih);
+      mesh.scale.set(w, maxWorld, 1);
+      mesh.position.y = maxWorld * 0.46;
+    }
+  };
+
+  const key = agentIndex % 2 === 0 ? 'staff/agent0' : 'staff/agent1';
+  mat.map = getPngTexture(key, applyAspect);
+  mat.needsUpdate = true;
+  return group;
 }
 
 export function buildAirportProp(propId: string, maxWorld: number): THREE.Group {
@@ -161,7 +177,7 @@ export function buildAirportProp(propId: string, maxWorld: number): THREE.Group 
   });
   const mesh = new THREE.Mesh(planeGeo, mat);
   mesh.scale.set(maxWorld, maxWorld, 1);
-  mesh.rotation.x = -0.56;
+  mesh.rotation.x = -0.48;
   mesh.position.y = maxWorld * 0.42;
   group.add(mesh);
 
@@ -180,12 +196,12 @@ export function buildAirportProp(propId: string, maxWorld: number): THREE.Group 
     }
   };
 
-  mat.map = getPngTexture(`./props/${propId}.png`, applyAspect);
+  mat.map = getPngTexture(`props/${propId}`, applyAspect);
   mat.needsUpdate = true;
   return group;
 }
 
-export function buildAirplaneProp(topDown = false, maxWorld = 2.6): THREE.Group {
+export function buildAirplaneProp(maxWorld = 3.1): THREE.Group {
   const group = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial({
     transparent: true,
@@ -194,22 +210,17 @@ export function buildAirplaneProp(topDown = false, maxWorld = 2.6): THREE.Group 
   });
   const mesh = new THREE.Mesh(planeGeo, mat);
   mesh.scale.set(maxWorld, maxWorld * 0.55, 1);
-  if (topDown) {
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.y = 0.14;
-  } else {
-    mesh.rotation.x = -0.45;
-    mesh.position.y = maxWorld * 0.35;
-  }
+  mesh.rotation.x = -0.42;
+  mesh.position.y = maxWorld * 0.36;
   group.add(mesh);
 
   const applyAspect = (iw: number, ih: number) => {
     if (!iw || !ih) return;
     const h = maxWorld * (ih / iw);
     mesh.scale.set(maxWorld, h, 1);
-    if (!topDown) mesh.position.y = h * 0.45;
+    mesh.position.y = h * 0.45;
   };
-  mat.map = getPngTexture(topDown ? './fx/plane1.png' : './fx/plane0.png', applyAspect);
+  mat.map = getPngTexture('fx/plane0', applyAspect);
   mat.needsUpdate = true;
   return group;
 }
