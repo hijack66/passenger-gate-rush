@@ -1,0 +1,13 @@
+{
+  "name": "Passenger Gate Rush — NMB Studios",
+  "short_name": "Passenger Gate Rush",
+  "description": "Direct walking airport passengers to their departure gates across 30 iconic cities worldwide.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#24cfa6",
+  "theme_color": "#4cc4ff",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

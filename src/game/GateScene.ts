@@ -1,0 +1,2395 @@
+import * as THREE from 'three';
+import { audio } from './audio';
+import { buildLandmark } from './landmarks';
+import {
+  buildAirplaneProp,
+  buildAirportProp,
+  buildPassengerStandee,
+  type PassengerVisualHandle,
+} from './passengerBuilder';
+import { pickPassengerSprite } from './passengerCatalog';
+import { AIRPORTS, generateFlightCode } from './stages';
+import type {
+  AirportStage,
+  DepartureRow,
+  Destination,
+  FloatingPopup,
+  GameplayPhase,
+  GateDef,
+  GateStatus,
+  HudSnapshot,
+  PassengerKind,
+  PassFormat,
+  ProjectedGateSign,
+  ProjectedPassengerTag,
+  RunTelemetry,
+  StageResult,
+} from './types';
+
+interface GateRuntime {
+  def: GateDef;
+  z: number;
+  xDir: -1 | 1;
+  dest: Destination;
+  flight: string;
+  seatsFilled: number;
+  seatsTotal: number;
+  status: GateStatus;
+  statusTimer: number;
+  statusMax: number;
+  carpetTex: THREE.CanvasTexture;
+  hitMesh: THREE.Mesh;
+  archMat: THREE.MeshToonMaterial;
+  signAnchor: THREE.Vector3;
+  planeGroup: THREE.Group;
+  planeBaseX: number;
+  planeBaseZ: number;
+  pulseRight: number;
+  pulseWrong: number;
+  flipTimer: number;
+}
+
+interface ActivePassenger {
+  id: number;
+  kind: PassengerKind;
+  format: PassFormat;
+  targetGateId: string; // '__crew__' | '__security__' | GateDef.id
+  city: string;
+  flag: string;
+  flight: string;
+  color: string;
+  textColor: string;
+  shape: GateDef['shape'];
+  revealed: boolean;
+  asleep: boolean;
+  seatsNeeded: number;
+  visual: PassengerVisualHandle;
+  speedMult: number;
+  x: number;
+  y: number;
+  z: number;
+  slotIndex: number;
+  state: 'entering' | 'queue' | 'walking' | 'seated' | 'boarding' | 'security_walk' | 'crew' | 'leaving';
+  targetGate?: GateRuntime;
+  seatIndex: number;
+  walkT: number;
+  walkStartX: number;
+  walkStartZ: number;
+  walkEndX: number;
+  walkEndZ: number;
+  patience: number;
+  patienceMax: number;
+  bobPhase: number;
+  wrongGate?: boolean;
+  jitterX: number;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface GateSceneCallbacks {
+  onHudUpdate: (snapshot: HudSnapshot) => void;
+  onStageComplete: (result: StageResult) => void;
+}
+
+const CARTOON_INK = '#1b1f3e';
+
+let sharedInkEdgeMat: THREE.LineBasicMaterial | null = null;
+let sharedInkBackMat: THREE.MeshBasicMaterial | null = null;
+let sharedToonGradient: THREE.DataTexture | null = null;
+
+function getToonGradient(): THREE.DataTexture {
+  if (sharedToonGradient) return sharedToonGradient;
+  const data = new Uint8Array([
+    144, 146, 162, 255,
+    192, 196, 212, 255,
+    232, 235, 244, 255,
+    255, 255, 255, 255,
+  ]);
+  const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  sharedToonGradient = tex;
+  return tex;
+}
+
+function addInkOutline(mesh: THREE.Mesh, threshold = 28, backHullScale = 1.07): void {
+  if (!sharedInkEdgeMat) {
+    sharedInkEdgeMat = new THREE.LineBasicMaterial({
+      color: CARTOON_INK,
+      transparent: true,
+      opacity: 0.92,
+    });
+  }
+  if (!sharedInkBackMat) {
+    sharedInkBackMat = new THREE.MeshBasicMaterial({
+      color: CARTOON_INK,
+      side: THREE.BackSide,
+    });
+  }
+  const type = mesh.geometry.type;
+  if (type === 'CylinderGeometry' || type === 'SphereGeometry' || type === 'ConeGeometry') {
+    const hull = new THREE.Mesh(mesh.geometry, sharedInkBackMat);
+    hull.scale.set(
+      backHullScale,
+      type === 'CylinderGeometry' ? 1.006 : backHullScale,
+      backHullScale,
+    );
+    hull.castShadow = false;
+    hull.receiveShadow = false;
+    mesh.add(hull);
+  } else {
+    const edges = new THREE.EdgesGeometry(mesh.geometry, threshold);
+    const lines = new THREE.LineSegments(edges, sharedInkEdgeMat);
+    lines.renderOrder = 2;
+    mesh.add(lines);
+  }
+}
+
+function createFloorTileTexture(colorA: string, colorB: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = colorA;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(256, 256, 256, 256);
+  ctx.fillStyle = colorB;
+  ctx.fillRect(256, 0, 256, 256);
+  ctx.fillRect(0, 256, 256, 256);
+
+  const tiles = [[0, 0], [256, 0], [0, 256], [256, 256]];
+  for (const [tx, ty] of tiles) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.roundRect(tx + 10, ty + 10, 236, 236, 18);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(27,31,62,0.06)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(tx + 2, ty + 2, 252, 252, 6);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 11);
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWalkwayTexture(bg: string, arrow: string, dir: 'down' | 'left' | 'right'): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 512);
+
+  if (dir === 'down') {
+    // Clean, sunlit airport terminal concourse walkway (NOT a conveyor belt!)
+    const g = ctx.createLinearGradient(0, 0, 512, 0);
+    g.addColorStop(0, '#dbe7f5');
+    g.addColorStop(0.08, '#f4f8fd');
+    g.addColorStop(0.5, '#ffffff');
+    g.addColorStop(0.92, '#f4f8fd');
+    g.addColorStop(1, '#dbe7f5');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Soft sky-blue terminal guide borders & subtle terrazzo seams
+    ctx.fillStyle = '#3b82f6';
+    ctx.fillRect(18, 0, 14, 512);
+    ctx.fillRect(480, 0, 14, 512);
+    ctx.fillStyle = 'rgba(59,130,246,0.12)';
+    ctx.fillRect(44, 0, 424, 512);
+
+    // Gentle terrazzo floor tile joints
+    ctx.fillStyle = 'rgba(27,31,62,0.06)';
+    for (let y = 0; y < 512; y += 128) {
+      ctx.fillRect(32, y, 448, 3);
+    }
+
+    // Subtle painted terminal walking guide dots down the center
+    ctx.fillStyle = 'rgba(43,130,246,0.22)';
+    for (let y = 48; y < 512; y += 128) {
+      ctx.beginPath();
+      ctx.arc(256, y, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, 512);
+    g.addColorStop(0, 'rgba(20,24,48,0.18)');
+    g.addColorStop(0.12, 'rgba(255,255,255,0.15)');
+    g.addColorStop(0.88, 'rgba(255,255,255,0.05)');
+    g.addColorStop(1, 'rgba(20,24,48,0.2)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.26)';
+    ctx.fillRect(0, 26, 512, 10);
+    ctx.fillRect(0, 476, 512, 10);
+
+    const drawChevrons = (stroke: string, lw: number, ox: number, oy: number) => {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (dir === 'left') {
+        [128, 384].forEach((cx) => {
+          ctx.beginPath();
+          ctx.moveTo(cx + 46 + ox, 146 + oy);
+          ctx.lineTo(cx - 46 + ox, 256 + oy);
+          ctx.lineTo(cx + 46 + ox, 366 + oy);
+          ctx.stroke();
+        });
+      } else {
+        [128, 384].forEach((cx) => {
+          ctx.beginPath();
+          ctx.moveTo(cx - 46 + ox, 146 + oy);
+          ctx.lineTo(cx + 46 + ox, 256 + oy);
+          ctx.lineTo(cx - 46 + ox, 366 + oy);
+          ctx.stroke();
+        });
+      }
+    };
+    drawChevrons('rgba(27,31,62,0.22)', 40, 0, 5);
+    drawChevrons(arrow, 32, 0, 0);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createBrushedSteelTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, '#f4f8fd');
+  grad.addColorStop(0.14, '#dfe8f3');
+  grad.addColorStop(0.32, '#b9c8db');
+  grad.addColorStop(0.48, '#edf3fa');
+  grad.addColorStop(0.62, '#cad7e6');
+  grad.addColorStop(0.84, '#92a4bb');
+  grad.addColorStop(1.0, '#bccadb');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  for (let y = 6; y < 256; y += 8) {
+    ctx.fillStyle = y % 16 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(56,74,104,0.065)';
+    ctx.fillRect(0, y, 512, 2);
+  }
+
+  ctx.save();
+  ctx.globalAlpha = 0.22;
+  ctx.fillStyle = '#ffffff';
+  for (const sx of [40, 210, 390]) {
+    ctx.beginPath();
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx + 42, 0);
+    ctx.lineTo(sx - 18, 256);
+    ctx.lineTo(sx - 56, 256);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.fillRect(0, 14, 512, 6);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(2.5, 1);
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createDeparturesScreenTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 144;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#1b1f3e';
+  ctx.fillRect(0, 0, 256, 144);
+  ctx.fillStyle = '#1e50c9';
+  ctx.beginPath();
+  ctx.roundRect(12, 12, 232, 120, 14);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.beginPath();
+  ctx.roundRect(20, 18, 216, 36, 10);
+  ctx.fill();
+  ctx.fillStyle = '#ffcf2e';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText('DEPARTURES', 32, 42);
+  ctx.fillStyle = '#7dd3fc';
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.roundRect(28, 62 + i * 20, 136 - i * 14, 11, 5);
+    ctx.fill();
+    ctx.fillStyle = '#ffcf2e';
+    ctx.beginPath();
+    ctx.roundRect(184, 62 + i * 20, 40, 11, 5);
+    ctx.fill();
+    ctx.fillStyle = '#7dd3fc';
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+
+
+export class GateScene {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private callbacks: GateSceneCallbacks;
+
+  private worldRoot = new THREE.Group();
+  private gatesGroup = new THREE.Group();
+  private propsGroup = new THREE.Group();
+  private passengersGroup = new THREE.Group();
+  private fxGroup = new THREE.Group();
+
+  private floorMat!: THREE.MeshToonMaterial;
+  private walkwayTex!: THREE.CanvasTexture;
+  private steelTex!: THREE.CanvasTexture;
+  private railGoldMat!: THREE.MeshStandardMaterial;
+  private roofFan!: THREE.Group;
+  private doorLeft!: THREE.Mesh;
+  private doorRight!: THREE.Mesh;
+  private doorOpen = 0;
+  private landmarkObj: THREE.Object3D | null = null;
+  private activeRing!: THREE.Mesh;
+  private securityHitMesh!: THREE.Mesh;
+  private planeShadow!: THREE.Mesh;
+  private planeShadowT = -2;
+
+  private gates: GateRuntime[] = [];
+  private passengers: ActivePassenger[] = [];
+  private particles: Particle[] = [];
+  private popups: Array<FloatingPopup & { life: number }> = [];
+  private nextPassengerId = 1;
+  private nextPopupId = 1;
+  private flightCounter = 1;
+  private destCursor = 0;
+
+  private phase: GameplayPhase = 'briefing';
+  private stage: AirportStage = AIRPORTS[0];
+  private reduceMotion = false;
+
+  // Simulation state
+  private score = 0;
+  private chain = 0;
+  private bestChain = 0;
+  private passesLeft = 3;
+  private rippingPassIndex: number | null = null;
+  private ripClearTimer = 0;
+  private spawnedCount = 0;
+  private processedCount = 0;
+  private boardedCount = 0;
+  private flightsDeparted = 0;
+  private vipSeated = 0;
+  private securityCaught = 0;
+  private feverActive = false;
+  private feverTriggered = false;
+  private finalRushActive = false;
+  private coinsEarned = 0;
+  private spawnTimer = 0;
+  private countdownTimer = 0;
+  private overflowTimer = 0;
+  private bannerText: string | null = null;
+  private bannerTone: HudSnapshot['bannerTone'] = 'normal';
+  private bannerClearTimer = 0;
+  private shakeTime = 0;
+  private shakeMag = 0;
+  private elapsed = 0;
+  private hudEmitAccum = 0;
+  private lastGateId = '';
+
+  // Express Lane power-up (golden calm + sprint)
+  private expressPoints = 0;
+  private readonly expressTarget = 6;
+  private expressTimer = 0;
+  private readonly expressDuration = 5.0;
+  private hitstopTimer = 0;
+
+  // Twist timers
+  private twistCycleTimer = 11.0;
+  private twistActiveTimer = 0;
+  private endlessMilestone = 12;
+
+  // Selection & pointer dragging
+  private selectedId: number | null = null;
+  private draggingPassenger: ActivePassenger | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragMoved = false;
+  private hoveredGateId: string | null = null;
+  private raycaster = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+
+  private baseCamPos = new THREE.Vector3(0, 12.2, 9.0);
+  private baseCamLook = new THREE.Vector3(0, 0, 0.8);
+  private rafId: number | null = null;
+  private lastTime = 0;
+  private resizeObserver: ResizeObserver;
+  private keyHandler: (e: KeyboardEvent) => void;
+
+  private readonly entryZ = -3.7;
+  private readonly securityZ = 6.15;
+
+  constructor(container: HTMLElement, callbacks: GateSceneCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#24cfa6');
+    this.scene.fog = new THREE.Fog('#24cfa6', 26, 48);
+
+    const w = Math.max(1, container.clientWidth);
+    const h = Math.max(1, container.clientHeight);
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 80);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(this.renderer.domElement);
+
+    const hemi = new THREE.HemisphereLight('#ffffff', '#198b78', 0.96);
+    this.scene.add(hemi);
+    const sun = new THREE.DirectionalLight('#fffbe8', 1.32);
+    sun.position.set(7, 15, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 36;
+    const d = 12;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0008;
+    this.scene.add(sun);
+
+    this.scene.add(this.worldRoot);
+    this.worldRoot.add(this.gatesGroup);
+    this.worldRoot.add(this.propsGroup);
+    this.worldRoot.add(this.passengersGroup);
+    this.worldRoot.add(this.fxGroup);
+
+    this.buildStaticTerminal();
+    this.configureStage(AIRPORTS[0]);
+
+    const el = this.renderer.domElement;
+    el.style.touchAction = 'none';
+    el.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+
+    this.keyHandler = (e: KeyboardEvent) => this.onKeyDown(e);
+    window.addEventListener('keydown', this.keyHandler);
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(container);
+    this.resize();
+
+    this.lastTime = performance.now();
+    this.loop(this.lastTime);
+  }
+
+  private buildStaticTerminal(): void {
+    // Glossy illustrated terminal terrazzo floor
+    const floorTex = createFloorTileTexture(this.stage.theme.floorA, this.stage.theme.floorB);
+    this.floorMat = new THREE.MeshToonMaterial({
+      map: floorTex,
+      gradientMap: getToonGradient(),
+    });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 40), this.floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    this.worldRoot.add(floor);
+
+    // Central concourse carpeted walkway
+    this.walkwayTex = createWalkwayTexture('#4c5d87', 'rgba(255,255,255,0.44)', 'down');
+    this.walkwayTex.repeat.set(1, 4.6);
+    const concourse = new THREE.Mesh(
+      new THREE.BoxGeometry(2.55, 0.12, 13.4),
+      new THREE.MeshToonMaterial({ map: this.walkwayTex, gradientMap: getToonGradient() }),
+    );
+    concourse.position.set(0, 0.06, 0.85);
+    concourse.receiveShadow = true;
+    addInkOutline(concourse);
+    this.worldRoot.add(concourse);
+
+    // Brushed steel concourse stanchions & rails (turns golden during FEVER ×2)
+    this.steelTex = createBrushedSteelTexture();
+    const steelWallMat = new THREE.MeshStandardMaterial({
+      color: '#eaf1f8',
+      map: this.steelTex,
+      roughness: 0.34,
+      metalness: 0.32,
+    });
+    const steelTubeMat = new THREE.MeshStandardMaterial({
+      color: '#f2f7fc',
+      map: this.steelTex,
+      roughness: 0.24,
+      metalness: 0.38,
+      emissive: '#000000',
+      emissiveIntensity: 0,
+    });
+    const stanchionMat = new THREE.MeshToonMaterial({
+      color: '#31405e',
+      gradientMap: getToonGradient(),
+    });
+    this.railGoldMat = steelTubeMat;
+
+    [-1.36, 1.36].forEach((rx) => {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 11.4), steelWallMat);
+      curb.position.set(rx, 0.1, 0.55);
+      curb.receiveShadow = true;
+      addInkOutline(curb);
+      this.worldRoot.add(curb);
+
+      const topRail = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 11.5, 12), steelTubeMat);
+      topRail.rotation.x = Math.PI / 2;
+      topRail.position.set(rx, 0.56, 0.55);
+      topRail.castShadow = true;
+      addInkOutline(topRail, 28, 1.24);
+      this.worldRoot.add(topRail);
+
+      for (let pz = -3.8; pz <= 5.0; pz += 2.2) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.56, 10), stanchionMat);
+        post.position.set(rx, 0.3, pz);
+        post.castShadow = true;
+        addInkOutline(post, 28, 1.18);
+        this.worldRoot.add(post);
+      }
+    });
+
+    // Terminal Entry Portal (Security / Arrivals Archway at top)
+    const entry = new THREE.Group();
+    entry.position.set(0, 0, -4.75);
+
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(3.6, 2.75, 2.15),
+      new THREE.MeshToonMaterial({ color: '#eef3fb', gradientMap: getToonGradient() }),
+    );
+    body.position.y = 1.38;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    addInkOutline(body);
+    entry.add(body);
+
+    const cobaltBand = new THREE.Mesh(
+      new THREE.BoxGeometry(3.65, 0.26, 2.2),
+      new THREE.MeshToonMaterial({ color: '#2b82f6', gradientMap: getToonGradient() }),
+    );
+    cobaltBand.position.y = 2.46;
+    addInkOutline(cobaltBand);
+    entry.add(cobaltBand);
+
+    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(3.75, 0.22, 2.3), steelWallMat);
+    roofTrim.position.y = 2.72;
+    roofTrim.castShadow = true;
+    addInkOutline(roofTrim);
+    entry.add(roofTrim);
+
+    // Portal frame + dark vestibule
+    const mouth = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 2.15, 0.2),
+      new THREE.MeshBasicMaterial({ color: '#111528' }),
+    );
+    mouth.position.set(0, 1.12, 1.02);
+    entry.add(mouth);
+
+    // Automatic sliding glass terminal doors (part smoothly when passengers enter!)
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#93c5fd',
+      transparent: true,
+      opacity: 0.62,
+      roughness: 0.12,
+      metalness: 0.2,
+    });
+    this.doorLeft = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.02, 0.06), glassMat);
+    this.doorLeft.position.set(-0.6, 1.08, 1.12);
+    addInkOutline(this.doorLeft);
+    entry.add(this.doorLeft);
+
+    this.doorRight = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.02, 0.06), glassMat);
+    this.doorRight.position.set(0.6, 1.08, 1.12);
+    addInkOutline(this.doorRight);
+    entry.add(this.doorRight);
+
+    // Three terminal status LEDs
+    ['#22c55e', '#facc15', '#38bdf8'].forEach((col, i) => {
+      const led = new THREE.Mesh(
+        new THREE.SphereGeometry(0.085, 12, 10),
+        new THREE.MeshBasicMaterial({ color: col }),
+      );
+      led.position.set(-0.32 + i * 0.32, 2.46, 1.14);
+      addInkOutline(led, 28, 1.28);
+      entry.add(led);
+    });
+
+    // Departures screen on roof
+    const screenTex = createDeparturesScreenTexture();
+    const screen = new THREE.Mesh(
+      new THREE.BoxGeometry(1.25, 0.1, 0.68),
+      new THREE.MeshBasicMaterial({ map: screenTex }),
+    );
+    screen.position.set(0.68, 2.88, 0.32);
+    addInkOutline(screen);
+    entry.add(screen);
+
+    // Spinning ventilation fan on roof
+    this.roofFan = new THREE.Group();
+    this.roofFan.position.set(-0.85, 2.9, -0.35);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 12), stanchionMat);
+    addInkOutline(hub, 28, 1.18);
+    this.roofFan.add(hub);
+    const bladeMat = new THREE.MeshToonMaterial({ color: '#ffbf21', gradientMap: getToonGradient() });
+    for (let b = 0; b < 4; b++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.94), bladeMat);
+      blade.rotation.y = (b * Math.PI) / 2 + Math.PI / 4;
+      addInkOutline(blade);
+      this.roofFan.add(blade);
+    }
+    entry.add(this.roofFan);
+    this.worldRoot.add(entry);
+
+    // Clean Boarding Check-Line threshold at the bottom of the concourse
+    const secGroup = new THREE.Group();
+    secGroup.position.set(0, 0, 6.25);
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.32, 1.15), steelWallMat);
+    desk.position.y = 0.16;
+    desk.receiveShadow = true;
+    addInkOutline(desk);
+    secGroup.add(desk);
+
+    const secBand = new THREE.Mesh(
+      new THREE.BoxGeometry(3.14, 0.16, 1.18),
+      new THREE.MeshToonMaterial({ color: '#2b82f6', gradientMap: getToonGradient() }),
+    );
+    secBand.position.y = 0.34;
+    addInkOutline(secBand);
+    secGroup.add(secBand);
+
+    const checkStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(2.55, 0.05, 0.18),
+      new THREE.MeshBasicMaterial({ color: '#ffbf21' }),
+    );
+    checkStripe.position.set(0, 0.43, -0.45);
+    addInkOutline(checkStripe);
+    secGroup.add(checkStripe);
+
+    // Clickable hit pad (reserved)
+    this.securityHitMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.8, 1.4),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    this.securityHitMesh.position.y = 0.4;
+    secGroup.add(this.securityHitMesh);
+    this.worldRoot.add(secGroup);
+
+    // Active selection ring under the selected passenger
+    this.activeRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.84, 1.06, 36),
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.activeRing.rotation.x = -Math.PI / 2;
+    this.activeRing.position.y = 0.16;
+    this.activeRing.visible = false;
+    this.worldRoot.add(this.activeRing);
+
+    // Soft airplane shadow sweeping diagonally across the terminal
+    const sc = document.createElement('canvas');
+    sc.width = 256;
+    sc.height = 256;
+    const sctx = sc.getContext('2d')!;
+    sctx.fillStyle = 'rgba(10, 28, 35, 0.16)';
+    sctx.beginPath();
+    sctx.ellipse(128, 128, 16, 78, 0, 0, Math.PI * 2);
+    sctx.fill();
+    sctx.beginPath();
+    sctx.moveTo(128, 92);
+    sctx.lineTo(28, 152);
+    sctx.lineTo(128, 134);
+    sctx.lineTo(228, 152);
+    sctx.closePath();
+    sctx.fill();
+    sctx.beginPath();
+    sctx.moveTo(128, 178);
+    sctx.lineTo(90, 206);
+    sctx.lineTo(166, 206);
+    sctx.closePath();
+    sctx.fill();
+    const shadowTex = new THREE.CanvasTexture(sc);
+    this.planeShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.6, 5.6),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }),
+    );
+    this.planeShadow.rotation.x = -Math.PI / 2;
+    this.planeShadow.rotation.z = -0.6;
+    this.planeShadow.position.set(16, 0.08, -10);
+    this.worldRoot.add(this.planeShadow);
+  }
+
+  public setSettings(reduceMotion: boolean): void {
+    this.reduceMotion = reduceMotion;
+  }
+
+  public configureStage(stage: AirportStage): void {
+    this.stage = stage;
+    this.clearPassengers();
+    this.popups = [];
+    this.flightCounter = 1 + stage.stage * 7;
+    this.destCursor = 0;
+
+    // Theme sky & floor (night_shift dims the sky into deep twilight!)
+    const isNight = stage.twist === 'night_shift';
+    const bgCol = isNight ? '#1b264f' : stage.theme.bgTop;
+    this.scene.background = new THREE.Color(bgCol);
+    this.scene.fog = new THREE.Fog(bgCol, 26, 48);
+    this.floorMat.map?.dispose();
+    this.floorMat.map = createFloorTileTexture(
+      isNight ? '#2c3d73' : stage.theme.floorA,
+      isNight ? '#243261' : stage.theme.floorB,
+    );
+    this.floorMat.needsUpdate = true;
+
+    // Iconic 3D city landmark on top-right terrace
+    if (this.landmarkObj) {
+      this.worldRoot.remove(this.landmarkObj);
+      this.landmarkObj = null;
+    }
+    this.landmarkObj = buildLandmark(stage.landmark, stage.theme.towerTrim);
+    this.landmarkObj.position.set(3.45, 0, -4.45);
+    this.landmarkObj.scale.setScalar(0.84);
+    this.worldRoot.add(this.landmarkObj);
+
+    this.rebuildGates(stage);
+    this.rebuildAirportProps(stage);
+
+    // Reset simulation counters
+    this.phase = 'briefing';
+    this.score = 0;
+    this.chain = 0;
+    this.bestChain = 0;
+    this.passesLeft = 3;
+    this.rippingPassIndex = null;
+    this.ripClearTimer = 0;
+    this.spawnedCount = 0;
+    this.processedCount = 0;
+    this.boardedCount = 0;
+    this.flightsDeparted = 0;
+    this.vipSeated = 0;
+    this.securityCaught = 0;
+    this.feverActive = false;
+    this.feverTriggered = false;
+    this.finalRushActive = false;
+    this.coinsEarned = 0;
+    this.spawnTimer = 0.5;
+    this.overflowTimer = 0;
+    this.expressPoints = 0;
+    this.expressTimer = 0;
+    this.hitstopTimer = 0;
+    this.twistCycleTimer = 11.0;
+    this.twistActiveTimer = 0;
+    this.endlessMilestone = 12;
+    this.selectedId = null;
+    this.bannerText = null;
+    this.bannerClearTimer = 0;
+    this.lastGateId = '';
+
+    this.emitHud();
+  }
+
+  private nextDestination(excludeIds: Set<string>): Destination {
+    const pool = this.stage.destinations;
+    for (let i = 0; i < pool.length; i++) {
+      const cand = pool[(this.destCursor + i) % pool.length];
+      if (!excludeIds.has(cand.id)) {
+        this.destCursor = (this.destCursor + i + 1) % pool.length;
+        return cand;
+      }
+    }
+    const fallback = pool[this.destCursor % pool.length];
+    this.destCursor++;
+    return fallback;
+  }
+
+  private rebuildGates(stage: AirportStage): void {
+    while (this.gatesGroup.children.length > 0) {
+      this.gatesGroup.remove(this.gatesGroup.children[0]);
+    }
+    this.gates = [];
+
+    const defs = stage.gates;
+    const rowCount = Math.ceil(defs.length / 2);
+    const zRows =
+      rowCount === 1
+        ? [1.15]
+        : rowCount === 2
+          ? [-1.05, 2.55]
+          : [-2.15, 0.75, 3.65];
+
+    const usedDest = new Set<string>();
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: '#eaf1f8',
+      map: this.steelTex,
+      roughness: 0.34,
+      metalness: 0.3,
+    });
+    const benchMat = new THREE.MeshToonMaterial({
+      color: '#2b82f6',
+      gradientMap: getToonGradient(),
+    });
+
+    for (const def of defs) {
+      const xDir: -1 | 1 = def.side === 'left' ? -1 : 1;
+      const z = zRows[Math.min(def.row, zRows.length - 1)];
+      const dest = this.nextDestination(usedDest);
+      usedDest.add(dest.id);
+      const flight = generateFlightCode(this.flightCounter++);
+
+      // Colored boarding carpet lane
+      const carpetTex = createWalkwayTexture(def.color, 'rgba(255,255,255,0.68)', def.side);
+      carpetTex.repeat.set(2.0, 1);
+      const carpet = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 0.1, 1.85),
+        new THREE.MeshToonMaterial({ map: carpetTex, gradientMap: getToonGradient() }),
+      );
+      carpet.position.set(xDir * 3.45, 0.05, z);
+      carpet.receiveShadow = true;
+      addInkOutline(carpet);
+      this.gatesGroup.add(carpet);
+
+      // Gate boarding desk & archway
+      const archMat = new THREE.MeshToonMaterial({
+        color: def.color,
+        gradientMap: getToonGradient(),
+      });
+      const gateArch = new THREE.Group();
+      gateArch.position.set(xDir * 3.9, 0, z);
+
+      // Side pillars
+      [-0.86, 0.86].forEach((pz) => {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.65, 0.24), steelMat);
+        pillar.position.set(0, 0.82, pz);
+        pillar.castShadow = true;
+        addInkOutline(pillar);
+        gateArch.add(pillar);
+      });
+
+      // Colored top header bar
+      const header = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 2.08), archMat);
+      header.position.set(0, 1.72, 0);
+      header.castShadow = true;
+      addInkOutline(header);
+      gateArch.add(header);
+
+      // Boarding pass scanner podium
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.72, 0.52), steelMat);
+      podium.position.set(-xDir * 0.55, 0.36, 0.68);
+      podium.castShadow = true;
+      addInkOutline(podium);
+      gateArch.add(podium);
+
+      const scannerLed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.08, 0.34),
+        new THREE.MeshBasicMaterial({ color: '#22c55e' }),
+      );
+      scannerLed.position.set(-xDir * 0.55, 0.75, 0.68);
+      gateArch.add(scannerLed);
+
+      // Waiting bench behind the gate arch where seated passengers wait for takeoff
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.28, 0.42), benchMat);
+      bench.position.set(xDir * 0.95, 0.22, -0.78);
+      bench.castShadow = true;
+      addInkOutline(bench);
+      gateArch.add(bench);
+
+      this.gatesGroup.add(gateArch);
+
+      // Parked cartoon airliner nose peeking in at outer tarmac edge!
+      const planeGroup = buildAirplaneProp(false, 2.55);
+      const planeBaseX = xDir * 6.55;
+      const planeBaseZ = z - 0.15;
+      planeGroup.position.set(planeBaseX, 0.02, planeBaseZ);
+      if (xDir < 0) {
+        // Flip left-side airplane so it faces outward left
+        planeGroup.scale.x = -1;
+      }
+      this.gatesGroup.add(planeGroup);
+
+      // Invisible clickable hit pad over the entire gate bay
+      const hitMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(4.4, 1.5, 2.15),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      hitMesh.position.set(xDir * 3.5, 0.75, z);
+      hitMesh.userData.gateId = def.id;
+      this.gatesGroup.add(hitMesh);
+
+      this.gates.push({
+        def,
+        z,
+        xDir,
+        dest,
+        flight,
+        seatsFilled: 0,
+        seatsTotal: stage.seatsPerFlight,
+        status: 'boarding',
+        statusTimer: 0,
+        statusMax: 1,
+        carpetTex,
+        hitMesh,
+        archMat,
+        signAnchor: new THREE.Vector3(xDir * 3.7, 2.05, z),
+        planeGroup,
+        planeBaseX,
+        planeBaseZ,
+        pulseRight: 0,
+        pulseWrong: 0,
+        flipTimer: 0,
+      });
+    }
+  }
+
+  private rebuildAirportProps(stage: AirportStage): void {
+    while (this.propsGroup.children.length > 0) {
+      this.propsGroup.remove(this.propsGroup.children[0]);
+    }
+    // Departures board, check-in counter, plants, benches & stanchions from Luggage Rush prop library
+    const placements: Array<{ id: string; x: number; z: number; size: number }> = [
+      { id: 'prop_8', x: -3.2, z: -4.25, size: 2.05 }, // Departures board
+      { id: 'prop_10', x: -1.95, z: -4.4, size: 1.35 }, // Potted terminal plant
+      { id: 'prop_10', x: 2.0, z: -4.4, size: 1.35 }, // Potted terminal plant
+      { id: 'prop_5', x: -5.3, z: -3.9, size: 1.85 }, // Check-in counter
+      { id: 'prop_9', x: 2.2, z: 5.55, size: 1.5 }, // Gate signpost
+      { id: 'prop_3', x: -2.4, z: 5.55, size: 1.35 }, // Luggage push trolley
+      { id: 'prop_2', x: 0, z: 7.35, size: 1.55 }, // Security X-ray behind passport desk
+    ];
+    if (stage.gates.length <= 4) {
+      placements.push(
+        { id: 'prop_7', x: -3.9, z: 4.55, size: 1.7 }, // Waiting bench
+        { id: 'prop_7', x: 3.9, z: 4.55, size: 1.7 }, // Waiting bench
+      );
+    }
+    for (const p of placements) {
+      const obj = buildAirportProp(p.id, p.size);
+      obj.position.set(p.x, 0.01, p.z);
+      this.propsGroup.add(obj);
+    }
+  }
+
+  public startStage(): void {
+    this.phase = 'countdown';
+    this.countdownTimer = 0.95;
+    this.bannerText = this.stage.isBoss
+      ? 'BOSS SHIFT! +100🪙'
+      : this.stage.isEndless
+        ? 'ENDLESS CONCOURSE!'
+        : 'All aboard — gates open!';
+    this.bannerTone = this.stage.isBoss ? 'boss' : this.stage.isEndless ? 'rush' : 'normal';
+    audio.setMusicMode('gameplay');
+    audio.setBeltRunning(false);
+    audio.playAirportChime(0, 0.3);
+    this.emitHud();
+  }
+
+  public pause(): void {
+    if (this.phase === 'active' || this.phase === 'countdown') {
+      this.phase = 'paused';
+      audio.setMusicMode('ambient');
+      this.emitHud();
+    }
+  }
+
+  public resume(): void {
+    if (this.phase === 'paused') {
+      this.phase = 'active';
+      audio.setMusicMode('gameplay');
+      this.emitHud();
+    }
+  }
+
+  public restartStage(): void {
+    this.configureStage(this.stage);
+    this.startStage();
+  }
+
+  public activateExpressLane(): void {
+    if (
+      this.phase !== 'active' ||
+      this.expressPoints < this.expressTarget ||
+      this.expressTimer > 0
+    ) {
+      return;
+    }
+    this.expressPoints = 0;
+    this.expressTimer = this.expressDuration;
+    if (!this.reduceMotion) this.hitstopTimer = 0.045;
+    this.bannerText = 'EXPRESS LANE! CALM & FAST!';
+    this.bannerTone = 'express';
+    this.bannerClearTimer = 1.4;
+    audio.playSlowMo(true);
+    // Boost patience for everyone currently in queue!
+    for (const p of this.passengers) {
+      if (p.state === 'queue') {
+        p.patience = Math.min(p.patienceMax, p.patience + p.patienceMax * 0.45);
+      }
+    }
+    this.spawnParticles(0, 1.5, 1.2, '#22d3ee', 20);
+    this.emitHud();
+  }
+
+  private chargeExpress(): void {
+    if (this.expressTimer > 0) return;
+    const prevReady = this.expressPoints >= this.expressTarget;
+    this.expressPoints = Math.min(this.expressTarget, this.expressPoints + 1);
+    if (!prevReady && this.expressPoints >= this.expressTarget) {
+      this.addPopup(0, 2.2, 0.4, 'EXPRESS READY!', '#06b6d4', 'Tap ⚡ or Shift');
+    }
+  }
+
+  private getQueuedPassengers(): ActivePassenger[] {
+    return this.passengers
+      .filter((p) => p.state === 'queue' || p.state === 'entering')
+      .sort((a, b) => b.z - a.z);
+  }
+
+  private getTargetPassenger(): ActivePassenger | null {
+    if (this.selectedId !== null) {
+      const sel = this.passengers.find(
+        (p) => p.id === this.selectedId && (p.state === 'queue' || p.state === 'entering'),
+      );
+      if (sel) return sel;
+    }
+    // Default to the front-most waiting passenger (same effortless flow as Luggage Rush!)
+    const queued = this.getQueuedPassengers();
+    return queued[0] ?? null;
+  }
+
+  public selectPassenger(id: number): void {
+    if (this.phase !== 'active') return;
+    const p = this.passengers.find((x) => x.id === id);
+    if (!p) return;
+    this.interactWithPassenger(p);
+  }
+
+  private interactWithPassenger(p: ActivePassenger): void {
+    if (p.state === 'crew') {
+      // Oops — tapped crew!
+      this.burnBoardingPass(p.x, p.z, 'Let Airline Crew pass!');
+      this.checkStageOutcome();
+      return;
+    }
+    if (p.state !== 'queue' && p.state !== 'entering') return;
+
+    if (p.asleep) {
+      p.asleep = false;
+      p.patience = Math.min(p.patienceMax, p.patience + 3.0);
+      audio.playWakeUp();
+      this.spawnParticles(p.x, 1.4, p.z, '#818cf8', 10);
+      this.addPopup(p.x, 2.0, p.z, 'Awake!', '#6366f1');
+      this.selectedId = p.id;
+      this.emitHud();
+      return;
+    }
+
+    if (!p.revealed) {
+      p.revealed = true;
+      audio.playMysteryReveal();
+      this.spawnParticles(p.x, 1.4, p.z, '#a855f7', 10);
+      this.addPopup(p.x, 2.0, p.z, `${p.city}!`, '#8a4df5', p.flight);
+      this.selectedId = p.id;
+      this.emitHud();
+      return;
+    }
+
+    if (p.kind === 'security') {
+      this.sendToSecurity(p);
+      return;
+    }
+
+    this.selectedId = p.id;
+    audio.playSelect();
+    this.emitHud();
+  }
+
+  public directSelectedToGate(gateId: string): void {
+    if (this.phase !== 'active') return;
+    const gate = this.gates.find((g) => g.def.id === gateId);
+    if (!gate) return;
+    const p = this.getTargetPassenger();
+    if (!p) {
+      gate.pulseRight = 0.18;
+      return;
+    }
+    if (p.asleep) {
+      p.asleep = false;
+      audio.playWakeUp();
+      this.addPopup(p.x, 2.0, p.z, 'Woke up!', '#6366f1');
+      return;
+    }
+    if (!p.revealed) {
+      p.revealed = true;
+      audio.playMysteryReveal();
+      this.addPopup(p.x, 2.0, p.z, `${p.city}!`, '#8a4df5', p.flight);
+      return;
+    }
+    this.sendPassengerToGate(p, gate);
+  }
+
+  public sendActiveToSecurity(): void {
+    if (this.phase !== 'active') return;
+    const target =
+      this.passengers.find(
+        (p) =>
+          p.id === this.selectedId &&
+          p.kind === 'security' &&
+          (p.state === 'queue' || p.state === 'entering'),
+      ) ??
+      this.passengers.find(
+        (p) => p.kind === 'security' && (p.state === 'queue' || p.state === 'entering'),
+      );
+    if (!target) return;
+    this.sendToSecurity(target);
+  }
+
+  private clearPassengers(): void {
+    for (const p of this.passengers) {
+      this.passengersGroup.remove(p.visual.group);
+    }
+    this.passengers = [];
+    this.draggingPassenger = null;
+    this.selectedId = null;
+  }
+
+  private reassignQueueSlots(): void {
+    const queued = this.getQueuedPassengers();
+    queued.forEach((p, idx) => {
+      p.slotIndex = idx;
+    });
+  }
+
+  private spawnPassenger(): void {
+    // Only pick gates that are boarding (or about to board)
+    const openGates = this.gates.filter((g) => g.status === 'boarding');
+    const candidateGates = openGates.length > 0 ? openGates : this.gates;
+    let gate = candidateGates[Math.floor(Math.random() * candidateGates.length)];
+    if (gate.def.id === this.lastGateId && candidateGates.length > 1 && Math.random() < 0.65) {
+      gate = candidateGates[Math.floor(Math.random() * candidateGates.length)];
+    }
+    this.lastGateId = gate.def.id;
+
+    // Pick passenger kind
+    let kind: PassengerKind = 'normal';
+    const specials = this.stage.specialPool.filter((k) => k !== 'normal');
+    if (specials.length > 0) {
+      if (this.stage.introduces && this.spawnedCount === 2) {
+        kind = this.stage.introduces;
+      } else if (this.spawnedCount >= 1 && Math.random() < (this.finalRushActive ? 0.44 : 0.34)) {
+        kind = specials[Math.floor(Math.random() * specials.length)];
+      }
+    }
+
+    const spriteSpec = pickPassengerSprite(kind);
+    const visual = buildPassengerStandee(spriteSpec.url, kind, spriteSpec.scale);
+    const startX = (Math.random() - 0.5) * 0.55;
+    visual.group.position.set(startX, 0.12, this.entryZ);
+    this.passengersGroup.add(visual.group);
+
+    // Slide entry doors open!
+    this.doorOpen = 1.0;
+    this.spawnedCount++;
+
+    // Pass format progression (color -> city -> flight -> flag)
+    const formats = this.stage.passFormats;
+    const format: PassFormat =
+      kind === 'crew' || kind === 'security'
+        ? 'city'
+        : formats[Math.floor(Math.random() * formats.length)];
+
+    // Patience tuned per archetype
+    const basePat = this.stage.patience;
+    const patienceMax =
+      kind === 'runner'
+        ? basePat * 0.66
+        : kind === 'vip'
+          ? basePat * 0.78
+          : kind === 'assist'
+            ? basePat * 1.45
+            : basePat;
+
+    const isCrew = kind === 'crew';
+    const isSec = kind === 'security';
+
+    const queuedCount = this.getQueuedPassengers().length;
+
+    const p: ActivePassenger = {
+      id: this.nextPassengerId++,
+      kind,
+      format,
+      targetGateId: isCrew ? '__crew__' : isSec ? '__security__' : gate.def.id,
+      city: isCrew ? 'CREW' : isSec ? 'CHECK ID' : gate.dest.city,
+      flag: isCrew ? '✈️' : isSec ? '🛂' : gate.dest.flag,
+      flight: isCrew ? 'STAFF' : isSec ? 'ALERT' : gate.flight,
+      color: isCrew ? '#334155' : isSec ? '#ef2c56' : gate.def.color,
+      textColor: isCrew || isSec ? '#ffffff' : gate.def.textColor,
+      shape: gate.def.shape,
+      revealed: kind !== 'lost',
+      asleep: kind === 'sleepy',
+      seatsNeeded: kind === 'family' ? 2 : 1,
+      visual,
+      speedMult: spriteSpec.speedMult,
+      x: startX,
+      y: 0.12,
+      z: this.entryZ,
+      slotIndex: isCrew ? -1 : queuedCount,
+      state: isCrew ? 'crew' : 'entering',
+      seatIndex: 0,
+      walkT: 0,
+      walkStartX: startX,
+      walkStartZ: this.entryZ,
+      walkEndX: startX,
+      walkEndZ: this.entryZ,
+      patience: patienceMax,
+      patienceMax,
+      bobPhase: Math.random() * Math.PI * 2,
+      jitterX: (Math.random() - 0.5) * 0.72,
+    };
+
+    this.passengers.push(p);
+    if (!isCrew && this.selectedId === null) {
+      this.selectedId = p.id;
+    }
+  }
+
+  private sendPassengerToGate(p: ActivePassenger, gate: GateRuntime): void {
+    if (gate.status === 'delayed') {
+      audio.playScanBeep(false);
+      gate.pulseWrong = 0.45;
+      this.addPopup(gate.xDir * 3.4, 2.0, gate.z, 'GATE DELAYED!', '#0ea5e9', 'Wait for clearance');
+      return;
+    }
+    if (gate.status !== 'boarding') {
+      audio.playScanBeep(false);
+      this.addPopup(gate.xDir * 3.4, 2.0, gate.z, 'BOARDING NEXT!', '#f59e0b');
+      return;
+    }
+
+    const wrong = p.kind === 'security' || p.targetGateId !== gate.def.id;
+    p.state = 'walking';
+    p.targetGate = gate;
+    p.wrongGate = wrong;
+    p.walkT = 0;
+    p.walkStartX = p.x;
+    p.walkStartZ = p.z;
+    // Seat position on the gate's waiting bench
+    p.seatIndex = gate.seatsFilled;
+    p.walkEndX = gate.xDir * (4.45 + (p.seatIndex % 3) * 0.35);
+    p.walkEndZ = gate.z + (p.seatIndex % 2 === 0 ? -0.42 : 0.32);
+
+    if (this.selectedId === p.id) this.selectedId = null;
+    this.reassignQueueSlots();
+
+    if (!wrong) {
+      gate.pulseRight = 0.55;
+      audio.playScanBeep(true);
+      this.chain++;
+      this.bestChain = Math.max(this.bestChain, this.chain);
+      this.boardedCount++;
+      this.chargeExpress();
+
+      let pts = 110 + Math.min(110, (this.chain - 1) * 12);
+      if (this.stage.twist === 'night_shift') pts = Math.round(pts * 1.2);
+      const rushBonus = this.stage.twist === 'rush_hour' && this.twistActiveTimer > 0;
+      if (rushBonus) pts += 30;
+
+      let sub: string | undefined = rushBonus
+        ? 'RUSH +30!'
+        : this.chain >= 3
+          ? `×${this.chain} streak!`
+          : undefined;
+      let col = '#10b981';
+
+      if (p.kind === 'vip') {
+        this.vipSeated++;
+        pts *= 2;
+        sub = 'VIP 2×!';
+        col = '#f59e0b';
+      } else if (p.kind === 'family') {
+        pts += 80;
+        sub = 'FAMILY +80!';
+        col = '#14b885';
+      } else if (p.kind === 'assist') {
+        pts += 60;
+        sub = 'ASSIST +60!';
+        col = '#0ea5e9';
+      } else if (p.kind === 'runner') {
+        pts += 80;
+        sub = 'LAST CALL +80!';
+        col = '#ff7a29';
+      }
+
+      if (!this.feverActive && this.chain >= 5) {
+        this.feverActive = true;
+        this.feverTriggered = true;
+        if (!this.reduceMotion) this.hitstopTimer = 0.045;
+        this.bannerText = 'FEVER ×2 BOARDING!';
+        this.bannerTone = 'fever';
+        this.bannerClearTimer = 1.4;
+        this.spawnParticles(p.x, 1.5, p.z, '#ffcf2e', 18);
+      } else if (this.chain === 10) {
+        if (!this.reduceMotion) this.hitstopTimer = 0.045;
+        this.bannerText = '×10 GATE MASTER!';
+        this.bannerTone = 'fever';
+        this.bannerClearTimer = 1.5;
+        this.spawnParticles(p.x, 1.6, p.z, '#ffd036', 24);
+      }
+
+      if (this.feverActive) {
+        pts *= 2;
+        sub = sub ? `FEVER · ${sub}` : 'FEVER 2×!';
+        col = '#f59e0b';
+      }
+
+      const golden = this.stage.twist === 'golden_hour' && this.twistActiveTimer > 0;
+      const baseCoins = this.feverActive ? 10 : p.kind === 'vip' ? 9 : 5;
+      this.coinsEarned += golden ? baseCoins * 2 : baseCoins;
+      this.score += pts;
+
+      audio.playCorrect(this.chain, p.kind === 'vip' || this.feverActive);
+      this.spawnParticles(gate.xDir * 3.6, 1.0, gate.z, this.feverActive ? '#ffcf2e' : gate.def.color, 10);
+      this.addPopup(gate.xDir * 3.1, 1.95, gate.z, `+${pts}`, col, sub);
+
+      // Fill gate seats & check if flight is full for takeoff!
+      gate.seatsFilled = Math.min(gate.seatsTotal, gate.seatsFilled + p.seatsNeeded);
+      if (gate.seatsFilled >= gate.seatsTotal) {
+        this.triggerFlightDeparture(gate);
+      }
+      this.checkEndlessMilestone();
+    } else {
+      gate.pulseWrong = 0.7;
+      audio.playScanBeep(false);
+      this.burnBoardingPass(
+        gate.xDir * 3.2,
+        gate.z,
+        p.kind === 'security' ? 'Send to Passport Control!' : `Wrong gate! Wanted ${p.city}`,
+      );
+    }
+
+    this.processedCount++;
+    this.maybeTriggerFinalRush();
+    this.checkStageOutcome();
+    this.emitHud();
+  }
+
+  private triggerFlightDeparture(gate: GateRuntime): void {
+    gate.status = 'departing';
+    gate.statusTimer = 2.6;
+    gate.statusMax = 2.6;
+    this.flightsDeparted++;
+    const bonus = this.feverActive ? 400 : 250;
+    this.score += bonus;
+    this.coinsEarned += 15;
+    audio.playBoardingComplete();
+    audio.playTakeoff();
+    this.spawnParticles(gate.xDir * 5.2, 1.2, gate.z, '#ffcf2e', 20);
+    this.addPopup(gate.xDir * 3.8, 2.5, gate.z, `FLIGHT ${gate.flight} DEPARTED!`, '#ffbf21', `+${bonus} · +15🪙`);
+
+    // Seated passengers at this gate board the jetbridge
+    for (const p of this.passengers) {
+      if (p.targetGate === gate && (p.state === 'seated' || p.state === 'walking') && !p.wrongGate) {
+        p.state = 'boarding';
+        p.walkT = 0;
+      }
+    }
+  }
+
+  private sendToSecurity(p: ActivePassenger): void {
+    p.state = 'security_walk';
+    p.walkT = 0;
+    p.walkStartX = p.x;
+    p.walkStartZ = p.z;
+    p.walkEndX = 0;
+    p.walkEndZ = this.securityZ;
+    if (this.selectedId === p.id) this.selectedId = null;
+    this.reassignQueueSlots();
+
+    this.chain++;
+    this.bestChain = Math.max(this.bestChain, this.chain);
+    this.boardedCount++;
+    this.securityCaught++;
+    this.chargeExpress();
+
+    let pts = 140 + Math.min(80, (this.chain - 1) * 10);
+    if (this.feverActive) pts *= 2;
+    this.score += pts;
+    this.coinsEarned += this.feverActive ? 12 : 8;
+    audio.playStamp();
+    audio.playRejectGood();
+    this.spawnParticles(0, 1.0, this.securityZ - 0.5, '#10b981', 14);
+    this.addPopup(0, 2.0, this.securityZ - 0.6, `+${pts}`, '#10b981', 'PASSPORT CHECKED!');
+
+    this.processedCount++;
+    this.checkEndlessMilestone();
+    this.maybeTriggerFinalRush();
+    this.checkStageOutcome();
+    this.emitHud();
+  }
+
+  private burnBoardingPass(x: number, z: number, reason: string): void {
+    this.chain = 0;
+    this.feverActive = false;
+    if (this.passesLeft <= 0) return;
+    this.passesLeft--;
+    this.rippingPassIndex = this.passesLeft;
+    this.ripClearTimer = 0.95;
+    audio.playPaperRip();
+    this.shakeTime = this.reduceMotion ? 0 : 0.3;
+    this.shakeMag = 0.24;
+    this.spawnParticles(x, 1.0, z, '#ef2c56', 14);
+    this.addPopup(x, 2.05, z, 'Pass ripped!', '#ef2c56', reason);
+  }
+
+  private maybeTriggerFinalRush(): void {
+    if (this.stage.isEndless || this.finalRushActive || this.passesLeft <= 0) return;
+    const threshold = Math.floor(this.stage.totalPassengers * 0.72);
+    if (this.processedCount >= threshold && this.processedCount < this.stage.totalPassengers) {
+      this.finalRushActive = true;
+      this.bannerText = 'FINAL BOARDING CALL!';
+      this.bannerTone = 'rush';
+      this.bannerClearTimer = 1.5;
+      audio.playAirportChime(1, 0.34);
+    }
+  }
+
+  private checkEndlessMilestone(): void {
+    if (!this.stage.isEndless) return;
+    if (this.boardedCount >= this.endlessMilestone) {
+      this.bannerText = `${this.endlessMilestone} BOARDED! RUSH UP!`;
+      this.bannerTone = 'rush';
+      this.bannerClearTimer = 1.5;
+      audio.playTurboSurge();
+      this.spawnParticles(0, 1.7, 0.8, '#ff7a29', 18);
+      this.endlessMilestone += 12;
+    }
+  }
+
+  private buildTelemetry(): RunTelemetry {
+    return {
+      boarded: this.boardedCount,
+      flightsDeparted: this.flightsDeparted,
+      vipSeated: this.vipSeated,
+      securityCaught: this.securityCaught,
+      maxChain: this.bestChain,
+      feverTriggered: this.feverTriggered,
+    };
+  }
+
+  private checkStageOutcome(loseReason?: string): void {
+    if (this.phase === 'won' || this.phase === 'lost') return;
+
+    if (this.passesLeft <= 0) {
+      this.phase = 'lost';
+      audio.setMusicMode('ambient');
+      audio.playLose();
+      const xpEarned = Math.max(12, this.boardedCount * 7);
+      this.callbacks.onStageComplete({
+        won: false,
+        score: this.score,
+        targetScore: this.stage.targetScore,
+        targetChain: this.stage.targetChain,
+        correct: this.boardedCount,
+        total: this.stage.isEndless ? this.processedCount : this.stage.totalPassengers,
+        bestChain: this.bestChain,
+        passesLeft: 0,
+        stars: 0,
+        breakdown: { passesStars: 0, scoreStar: false, chainStar: false },
+        coinsEarned: Math.max(5, Math.floor(this.coinsEarned * (this.stage.isEndless ? 0.85 : 0.4))),
+        newRecord: false,
+        newUnlock: false,
+        isEndless: Boolean(this.stage.isEndless),
+        isBoss: Boolean(this.stage.isBoss),
+        xpEarned,
+        telemetry: this.buildTelemetry(),
+        reason: loseReason ?? 'Too many missed connections',
+      });
+      this.emitHud();
+      return;
+    }
+
+    if (!this.stage.isEndless && this.processedCount >= this.stage.totalPassengers) {
+      this.phase = 'won';
+      audio.setMusicMode('ambient');
+      audio.playWin();
+      this.spawnParticles(0, 2.0, 1.0, '#ffd036', 28);
+
+      const passesStars = Math.max(1, Math.min(3, this.passesLeft));
+      const scoreStar = this.score >= this.stage.targetScore;
+      const chainStar = this.bestChain >= this.stage.targetChain;
+      const stars = Math.min(5, passesStars + (scoreStar ? 1 : 0) + (chainStar ? 1 : 0));
+      const bossBonus = this.stage.isBoss ? 100 : 0;
+      const clearCoins = 45 + this.coinsEarned + (stars === 5 ? 50 : 0) + bossBonus;
+      const xpEarned = this.boardedCount * 7 + 45 + (this.stage.isBoss ? 65 : 0) + (stars === 5 ? 30 : 0);
+
+      this.callbacks.onStageComplete({
+        won: true,
+        score: this.score,
+        targetScore: this.stage.targetScore,
+        targetChain: this.stage.targetChain,
+        correct: this.boardedCount,
+        total: this.stage.totalPassengers,
+        bestChain: this.bestChain,
+        passesLeft: this.passesLeft,
+        stars,
+        breakdown: { passesStars, scoreStar, chainStar },
+        coinsEarned: clearCoins,
+        newRecord: false,
+        newUnlock: false,
+        isEndless: false,
+        isBoss: Boolean(this.stage.isBoss),
+        xpEarned,
+        telemetry: this.buildTelemetry(),
+      });
+      this.emitHud();
+    }
+  }
+
+  private spawnParticles(x: number, y: number, z: number, color: string, count: number): void {
+    if (this.reduceMotion) return;
+    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    const mat = new THREE.MeshBasicMaterial({ color });
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      this.fxGroup.add(mesh);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.6 + Math.random() * 3.4;
+      this.particles.push({
+        mesh,
+        vx: Math.cos(ang) * spd,
+        vy: 2.4 + Math.random() * 3.2,
+        vz: Math.sin(ang) * spd,
+        life: 0.55 + Math.random() * 0.25,
+        maxLife: 0.8,
+      });
+    }
+  }
+
+  private addPopup(x: number, y: number, z: number, text: string, color: string, subtext?: string): void {
+    const pt = this.projectPoint(x, y, z);
+    this.popups.push({
+      id: this.nextPopupId++,
+      x: pt.x,
+      y: pt.y,
+      text,
+      subtext,
+      color,
+      life: 0.95,
+    });
+  }
+
+  private projectPoint(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    return {
+      x: (v.x * 0.5 + 0.5) * w,
+      y: (-v.y * 0.5 + 0.5) * h,
+      visible: v.z < 1 && v.x > -1.25 && v.x < 1.25 && v.y > -1.25 && v.y < 1.25,
+    };
+  }
+
+  private setNDC(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private onPointerDown = (e: PointerEvent) => {
+    if (this.phase !== 'active') return;
+    this.setNDC(e.clientX, e.clientY);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+
+    // 1. Clicked a passenger standee?
+    const interactable = this.passengers.filter(
+      (p) => p.state === 'queue' || p.state === 'entering' || p.state === 'crew',
+    );
+    const groups = interactable.map((p) => p.visual.group);
+    const hits = this.raycaster.intersectObjects(groups, true);
+    if (hits.length > 0) {
+      const hitObj = hits[0].object;
+      const found = interactable.find((p) => {
+        let cur: THREE.Object3D | null = hitObj;
+        while (cur) {
+          if (cur === p.visual.group) return true;
+          cur = cur.parent;
+        }
+        return false;
+      });
+      if (found) {
+        this.draggingPassenger = found;
+        this.dragStartX = e.clientX;
+        this.dragStartY = e.clientY;
+        this.dragMoved = false;
+        return;
+      }
+    }
+
+    // 2. Clicked Passport Control booth?
+    if (this.raycaster.intersectObject(this.securityHitMesh, false).length > 0) {
+      this.sendActiveToSecurity();
+      return;
+    }
+
+    // 3. Clicked a Gate bay directly?
+    const gateMeshes = this.gates.map((g) => g.hitMesh);
+    const gateHits = this.raycaster.intersectObjects(gateMeshes, false);
+    if (gateHits.length > 0) {
+      const gid = gateHits[0].object.userData.gateId as string;
+      this.directSelectedToGate(gid);
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (this.phase !== 'active' || !this.draggingPassenger) return;
+    const dx = e.clientX - this.dragStartX;
+    const dy = e.clientY - this.dragStartY;
+    if (Math.hypot(dx, dy) > 12) this.dragMoved = true;
+
+    if (Math.abs(dx) > 28) {
+      const side: 'left' | 'right' = dx < 0 ? 'left' : 'right';
+      const cands = this.gates.filter((g) => g.def.side === side);
+      if (cands.length > 0) {
+        cands.sort((a, b) => Math.abs(a.z - this.draggingPassenger!.z) - Math.abs(b.z - this.draggingPassenger!.z));
+        this.hoveredGateId = cands[0].def.id;
+      }
+    } else {
+      this.hoveredGateId = null;
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent) => {
+    if (!this.draggingPassenger) return;
+    const p = this.draggingPassenger;
+    const dx = e.clientX - this.dragStartX;
+    const dy = e.clientY - this.dragStartY;
+    this.draggingPassenger = null;
+    this.hoveredGateId = null;
+
+    if (this.phase !== 'active') return;
+
+    if (!this.dragMoved) {
+      this.interactWithPassenger(p);
+      return;
+    }
+
+    if (p.state === 'crew') {
+      this.burnBoardingPass(p.x, p.z, 'Let Airline Crew pass!');
+      this.checkStageOutcome();
+      return;
+    }
+
+    if (p.state !== 'queue' && p.state !== 'entering') return;
+
+    if (dy > 52 && p.kind === 'security') {
+      this.sendToSecurity(p);
+      return;
+    }
+
+    if (Math.abs(dx) > 36) {
+      if (p.asleep || !p.revealed) {
+        this.interactWithPassenger(p);
+        return;
+      }
+      const side: 'left' | 'right' = dx < 0 ? 'left' : 'right';
+      const cands = this.gates.filter((g) => g.def.side === side);
+      if (cands.length > 0) {
+        cands.sort((a, b) => Math.abs(a.z - p.z) - Math.abs(b.z - p.z));
+        this.sendPassengerToGate(p, cands[0]);
+      }
+    }
+  };
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (this.phase !== 'active') return;
+    const key = e.key.toLowerCase();
+    if (key === ' ' || key === 'x' || key === 'arrowdown') {
+      e.preventDefault();
+      this.sendActiveToSecurity();
+      return;
+    }
+    if (key === 'shift' || key === 'q') {
+      e.preventDefault();
+      this.activateExpressLane();
+      return;
+    }
+    if (key === 'w' || key === 'e') {
+      // Quick wake / reveal front passenger
+      const p = this.getTargetPassenger();
+      if (p && (p.asleep || !p.revealed)) {
+        e.preventDefault();
+        this.interactWithPassenger(p);
+      }
+      return;
+    }
+    if (key === 'arrowleft' || key === 'a') {
+      if (this.gates.length === 2) {
+        e.preventDefault();
+        this.directSelectedToGate(this.gates[0].def.id);
+      }
+      return;
+    }
+    if (key === 'arrowright' || key === 'd') {
+      if (this.gates.length === 2) {
+        e.preventDefault();
+        this.directSelectedToGate(this.gates[1].def.id);
+      }
+      return;
+    }
+    const num = Number(key);
+    if (num >= 1 && num <= this.gates.length) {
+      e.preventDefault();
+      this.directSelectedToGate(this.gates[num - 1].def.id);
+    }
+  }
+
+  private resize(): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+
+    if (aspect < 0.62) {
+      this.baseCamPos.set(0, 15.2, 12.2);
+      this.baseCamLook.set(0, 0, 1.0);
+    } else if (aspect < 1.0) {
+      this.baseCamPos.set(0, 13.8, 10.6);
+      this.baseCamLook.set(0, 0, 1.0);
+    } else {
+      this.baseCamPos.set(0, 13.0, 10.4);
+      this.baseCamLook.set(0, 0, 1.15);
+    }
+    this.camera.position.copy(this.baseCamPos);
+    this.camera.lookAt(this.baseCamLook);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  private triggerTwistEvent(): void {
+    const twist = this.stage.twist;
+    if (twist === 'rush_hour') {
+      this.twistActiveTimer = 7.5;
+      this.bannerText = 'RUSH HOUR! +30 BONUS!';
+      this.bannerTone = 'rush';
+      this.bannerClearTimer = 1.6;
+      audio.playTurboSurge();
+    } else if (twist === 'golden_hour') {
+      this.twistActiveTimer = 8.5;
+      this.bannerText = 'GOLDEN HOUR! 2× COINS!';
+      this.bannerTone = 'golden';
+      this.bannerClearTimer = 1.6;
+      audio.playAirportChime(1, 0.34);
+    } else if (twist === 'gate_change' && this.gates.length >= 2) {
+      // Swap destinations between two open boarding gates and update waiting passengers' targetGateId!
+      const open = this.gates.filter((g) => g.status === 'boarding');
+      if (open.length >= 2) {
+        const gA = open[0];
+        const gB = open[open.length - 1];
+        const tmpDest = gA.dest;
+        const tmpFlight = gA.flight;
+        gA.dest = gB.dest;
+        gA.flight = gB.flight;
+        gB.dest = tmpDest;
+        gB.flight = tmpFlight;
+        gA.flipTimer = 0.7;
+        gB.flipTimer = 0.7;
+
+        for (const p of this.passengers) {
+          if (p.state === 'queue' || p.state === 'entering') {
+            if (p.targetGateId === gA.def.id) {
+              p.targetGateId = gB.def.id;
+              p.color = gB.def.color;
+              p.textColor = gB.def.textColor;
+              p.shape = gB.def.shape;
+            } else if (p.targetGateId === gB.def.id) {
+              p.targetGateId = gA.def.id;
+              p.color = gA.def.color;
+              p.textColor = gA.def.textColor;
+              p.shape = gA.def.shape;
+            }
+          }
+        }
+        audio.playFlap();
+        audio.playAirportChime(0, 0.28);
+        this.bannerText = `GATE CHANGE: ${gA.def.label} ⇄ ${gB.def.label}!`;
+        this.bannerTone = 'gate';
+        this.bannerClearTimer = 1.9;
+      }
+      this.twistCycleTimer = 15.0;
+    } else if (twist === 'delays') {
+      const open = this.gates.filter((g) => g.status === 'boarding');
+      if (open.length >= 2) {
+        const g = open[Math.floor(Math.random() * open.length)];
+        g.status = 'delayed';
+        g.statusTimer = 5.5;
+        g.statusMax = 5.5;
+        audio.playAirportChime(1, 0.26);
+        this.bannerText = `GATE ${g.def.label} DELAYED!`;
+        this.bannerTone = 'normal';
+        this.bannerClearTimer = 1.6;
+      }
+      this.twistCycleTimer = 14.5;
+    }
+  }
+
+  private loop = (now: number) => {
+    this.rafId = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+    this.elapsed += dt;
+
+    let simDt = dt;
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      simDt = dt * 0.15;
+    }
+
+    if (this.expressTimer > 0 && this.phase === 'active') {
+      this.expressTimer = Math.max(0, this.expressTimer - dt);
+      if (this.expressTimer <= 0) audio.playSlowMo(false);
+    }
+
+    // Animate ambient props (roof fan, entry doors, passing plane shadow, walkway chevrons)
+    this.roofFan.rotation.y += dt * 3.4;
+    this.doorOpen = Math.max(0, this.doorOpen - dt * 1.8);
+    const slide = this.doorOpen * 0.92;
+    this.doorLeft.position.x = -0.6 - slide;
+    this.doorRight.position.x = 0.6 + slide;
+
+    if (!this.reduceMotion) {
+      this.planeShadowT += dt * 0.11;
+      if (this.planeShadowT > 2.2) this.planeShadowT = -2.2;
+      this.planeShadow.position.set(this.planeShadowT * 10, 0.08, -this.planeShadowT * 6);
+    }
+
+    // FEVER golden concourse rails
+    if (this.feverActive) {
+      const pulse = 0.55 + Math.sin(this.elapsed * 9) * 0.25;
+      this.railGoldMat.emissive.set('#ffb800');
+      this.railGoldMat.emissiveIntensity = pulse;
+    } else if (this.expressTimer > 0) {
+      this.railGoldMat.emissive.set('#22d3ee');
+      this.railGoldMat.emissiveIntensity = 0.5;
+    } else {
+      this.railGoldMat.emissive.set('#000000');
+      this.railGoldMat.emissiveIntensity = 0;
+    }
+
+    // Timers
+    if (this.bannerClearTimer > 0) {
+      this.bannerClearTimer -= dt;
+      if (this.bannerClearTimer <= 0) this.bannerText = null;
+    }
+    if (this.ripClearTimer > 0) {
+      this.ripClearTimer -= dt;
+      if (this.ripClearTimer <= 0) this.rippingPassIndex = null;
+    }
+
+    // Countdown before shift starts
+    if (this.phase === 'countdown') {
+      this.countdownTimer -= dt;
+      if (this.countdownTimer <= 0) {
+        this.phase = 'active';
+        this.bannerText = null;
+        this.spawnTimer = 0.25;
+      }
+    }
+
+    // Active simulation
+    if (this.phase === 'active') {
+      // Twists
+      if (this.stage.twist !== 'none' && this.stage.twist !== 'night_shift') {
+        if (this.twistActiveTimer > 0) {
+          this.twistActiveTimer = Math.max(0, this.twistActiveTimer - simDt);
+          if (this.twistActiveTimer <= 0) this.twistCycleTimer = 12.5;
+        } else {
+          this.twistCycleTimer -= simDt;
+          if (this.twistCycleTimer <= 0) this.triggerTwistEvent();
+        }
+      }
+
+      // Spawning passengers
+      const canSpawnMore = this.stage.isEndless || this.spawnedCount < this.stage.totalPassengers;
+      const queuedNow = this.getQueuedPassengers().length;
+
+      if (canSpawnMore) {
+        const rushMult =
+          (this.finalRushActive ? 0.78 : 1.0) *
+          (this.stage.twist === 'rush_hour' && this.twistActiveTimer > 0 ? 0.76 : 1.0) *
+          (this.stage.isEndless ? Math.max(0.55, 1 - this.boardedCount * 0.008) : 1.0);
+        this.spawnTimer -= simDt;
+        if (this.spawnTimer <= 0) {
+          if (queuedNow >= this.stage.queueCapacity) {
+            // Queue is full! Give a brief overcrowding grace, then rip a pass
+            this.overflowTimer += 0.8;
+            if (this.overflowTimer >= 1.6) {
+              this.overflowTimer = 0;
+              this.burnBoardingPass(0, 1.5, 'Terminal overcrowded!');
+              this.checkStageOutcome('Terminal overcrowded!');
+            }
+            this.spawnTimer = 1.1;
+          } else {
+            this.overflowTimer = 0;
+            this.spawnPassenger();
+            this.spawnTimer = this.stage.spawnInterval * rushMult;
+          }
+        }
+      }
+
+      this.updateGates(simDt);
+      this.updatePassengers(simDt);
+    }
+
+    this.updateParticles(dt);
+    this.updatePopups(dt);
+
+    // Camera shake
+    if (this.shakeTime > 0) {
+      this.shakeTime = Math.max(0, this.shakeTime - dt);
+      const s = this.shakeMag * (this.shakeTime / 0.3);
+      this.camera.position.set(
+        this.baseCamPos.x + (Math.random() - 0.5) * s,
+        this.baseCamPos.y + (Math.random() - 0.5) * s * 0.5,
+        this.baseCamPos.z,
+      );
+    } else {
+      this.camera.position.copy(this.baseCamPos);
+    }
+    this.camera.lookAt(this.baseCamLook);
+
+    this.renderer.render(this.scene, this.camera);
+
+    this.hudEmitAccum += dt;
+    if (this.hudEmitAccum >= 0.05) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  };
+
+  private updateGates(dt: number): void {
+    for (const g of this.gates) {
+      g.pulseRight = Math.max(0, g.pulseRight - dt);
+      g.pulseWrong = Math.max(0, g.pulseWrong - dt);
+      g.flipTimer = Math.max(0, g.flipTimer - dt);
+
+      if (!this.reduceMotion && g.status === 'boarding') {
+        g.carpetTex.offset.x += (g.xDir > 0 ? -1 : 1) * dt * 0.45;
+      }
+
+      if (g.status === 'departing') {
+        g.statusTimer -= dt;
+        const p = 1 - Math.max(0, g.statusTimer / g.statusMax);
+        // Airplane glides away along the tarmac and lifts off!
+        g.planeGroup.position.x = g.planeBaseX + g.xDir * p * p * 7.5;
+        g.planeGroup.position.y = 0.02 + Math.max(0, p - 0.35) * 4.5;
+        if (g.statusTimer <= 0) {
+          // Next flight arrives at this gate!
+          g.status = 'arriving';
+          g.statusTimer = 1.4;
+          g.statusMax = 1.4;
+          g.seatsFilled = 0;
+          const used = new Set(this.gates.map((og) => og.dest.id));
+          g.dest = this.nextDestination(used);
+          g.flight = generateFlightCode(this.flightCounter++);
+          g.flipTimer = 0.65;
+          audio.playFlap();
+          // Re-sync any queued passengers whose target was this gate
+          for (const pax of this.passengers) {
+            if ((pax.state === 'queue' || pax.state === 'entering') && pax.targetGateId === g.def.id) {
+              pax.city = g.dest.city;
+              pax.flag = g.dest.flag;
+              pax.flight = g.flight;
+            }
+          }
+        }
+      } else if (g.status === 'arriving') {
+        g.statusTimer -= dt;
+        const p = 1 - Math.max(0, g.statusTimer / g.statusMax);
+        const ease = 1 - Math.pow(1 - p, 3);
+        g.planeGroup.position.x = g.planeBaseX + g.xDir * (1 - ease) * 5.2;
+        g.planeGroup.position.y = 0.02;
+        if (g.statusTimer <= 0) {
+          g.status = 'boarding';
+          g.planeGroup.position.set(g.planeBaseX, 0.02, g.planeBaseZ);
+        }
+      } else if (g.status === 'delayed') {
+        g.statusTimer -= dt;
+        if (g.statusTimer <= 0) {
+          g.status = 'boarding';
+          audio.playAirportChime(0, 0.22);
+        }
+      }
+    }
+  }
+
+  private updatePassengers(dt: number): void {
+    const expressMult = this.expressTimer > 0 ? 1.65 : 1.0;
+    const patienceDrainMult = this.expressTimer > 0 ? 0.25 : 1.0;
+    const toRemove: ActivePassenger[] = [];
+
+    const activeSel = this.getTargetPassenger();
+    if (activeSel) {
+      this.activeRing.visible = true;
+      this.activeRing.position.set(activeSel.x, 0.16, activeSel.z);
+      const pulse = 1 + Math.sin(this.elapsed * 7) * 0.07;
+      this.activeRing.scale.set(pulse, pulse, 1);
+    } else {
+      this.activeRing.visible = false;
+    }
+
+    for (const p of this.passengers) {
+      p.bobPhase += dt * (p.state === 'walking' ? 14 : 4.2) * p.speedMult;
+
+      if (p.visual.beacon) {
+        const s = 0.85 + Math.sin(this.elapsed * 12) * 0.25;
+        p.visual.beacon.scale.setScalar(s);
+      }
+
+      if (p.state === 'crew') {
+        // Airline crew walks smoothly straight down the concourse and exits happily
+        p.z += dt * this.stage.walkSpeed * 0.72 * p.speedMult;
+        p.visual.group.position.set(p.x, p.y, p.z);
+        p.visual.spriteMesh.position.y = p.visual.baseY + Math.abs(Math.sin(p.bobPhase)) * 0.1;
+        if (p.z > 5.3) {
+          this.score += 50;
+          this.processedCount++;
+          this.addPopup(p.x, 1.8, 4.9, '+50', '#64748b', 'Crew cleared!');
+          toRemove.push(p);
+          this.checkStageOutcome();
+        }
+        continue;
+      }
+
+      if (p.state === 'entering' || p.state === 'queue') {
+        // Hybrid movement: walk continuously down the concourse, then pause briefly at the front check line
+        const walkersAhead = this.passengers.filter(
+          (o) =>
+            o.id !== p.id &&
+            (o.state === 'entering' || o.state === 'queue') &&
+            o.z > p.z &&
+            Math.abs(o.x - p.x) < 0.9,
+        );
+        const minGapZ = walkersAhead.length > 0
+          ? Math.min(...walkersAhead.map((o) => o.z)) - 0.92
+          : 4.85;
+        const stopZ = Math.min(4.85, minGapZ);
+
+        const paceMult =
+          (this.finalRushActive ? 1.18 : 1.0) *
+          (this.stage.twist === 'rush_hour' && this.twistActiveTimer > 0 ? 1.2 : 1.0) *
+          (p.kind === 'vip' ? 1.14 : 1.0);
+        const walkStep = this.stage.walkSpeed * 0.44 * p.speedMult * paceMult * dt;
+
+        // Gentle drift toward their natural lane x
+        p.x += (p.jitterX - p.x) * Math.min(1, dt * 2.5);
+
+        if (p.z < stopZ - 0.04) {
+          p.z = Math.min(stopZ, p.z + walkStep);
+          p.state = 'entering';
+          p.visual.spriteMesh.position.y =
+            p.visual.baseY + Math.abs(Math.sin(p.bobPhase * 2.6)) * 0.14;
+        } else {
+          // Reached the front boarding check line (or waiting behind someone at the line) -> brief pause!
+          p.state = 'queue';
+          const urgent = p.patience / p.patienceMax < 0.4;
+          const idleBounce = urgent
+            ? Math.abs(Math.sin(this.elapsed * 12)) * 0.15
+            : Math.sin(p.bobPhase) * 0.035;
+          p.visual.spriteMesh.position.y = p.visual.baseY + idleBounce;
+        }
+        p.visual.group.position.set(p.x, p.y, p.z);
+
+        // Late Boarding Pass auto-reveal halfway down the concourse (causes brief delay!)
+        if (!p.revealed && p.z >= 0.45) {
+          p.revealed = true;
+          audio.playMysteryReveal();
+          this.spawnParticles(p.x, 1.3, p.z, '#a855f7', 8);
+          this.addPopup(p.x, 1.85, p.z, `Pass: ${p.city}!`, '#8a4df5', 'Late reveal!');
+        }
+
+        // Patience ticks down once paused at the front check line (or slowly for impatient VIPs while walking)
+        if (p.state === 'queue') {
+          p.patience -= dt * patienceDrainMult * (p.kind === 'vip' ? 1.25 : 1.0);
+          if (p.patience <= 0) {
+            p.state = 'leaving';
+            p.walkT = 0;
+            p.walkStartX = p.x;
+            p.walkStartZ = p.z;
+            if (this.selectedId === p.id) this.selectedId = null;
+            audio.playGrumble();
+            this.burnBoardingPass(p.x, p.z, 'Passenger missed boarding!');
+            this.processedCount++;
+            this.checkStageOutcome('Too many missed flights!');
+          }
+        }
+        continue;
+      }
+
+      if (p.state === 'walking') {
+        p.walkT += dt * 1.55 * p.speedMult * expressMult;
+        const t = Math.min(1, p.walkT);
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        p.x = p.walkStartX + (p.walkEndX - p.walkStartX) * ease;
+        p.z = p.walkStartZ + (p.walkEndZ - p.walkStartZ) * ease;
+        p.visual.group.position.set(p.x, p.y, p.z);
+        p.visual.spriteMesh.position.y = p.visual.baseY + Math.abs(Math.sin(p.bobPhase)) * 0.16;
+
+        if (t >= 1) {
+          if (p.wrongGate) {
+            toRemove.push(p);
+          } else {
+            p.state = 'seated';
+            audio.playSit();
+            p.visual.spriteMesh.position.y = p.visual.baseY * 0.9;
+          }
+        }
+        continue;
+      }
+
+      if (p.state === 'seated') {
+        // Seated happily in gate waiting area until flight departs
+        p.visual.spriteMesh.position.y = p.visual.baseY * 0.9 + Math.sin(p.bobPhase) * 0.03;
+        continue;
+      }
+
+      if (p.state === 'boarding') {
+        // Walking out into the jetbridge to board!
+        p.walkT += dt * 1.4;
+        const dir = p.targetGate?.xDir ?? 1;
+        p.x += dir * dt * 3.8;
+        p.visual.group.position.set(p.x, p.y, p.z);
+        p.visual.group.scale.setScalar(Math.max(0.05, 1 - p.walkT * 0.9));
+        if (p.walkT >= 1) toRemove.push(p);
+        continue;
+      }
+
+      if (p.state === 'security_walk') {
+        p.walkT += dt * 2.2;
+        const t = Math.min(1, p.walkT);
+        p.x = p.walkStartX + (p.walkEndX - p.walkStartX) * t;
+        p.z = p.walkStartZ + (p.walkEndZ - p.walkStartZ) * t;
+        p.visual.group.position.set(p.x, p.y, p.z);
+        p.visual.group.scale.setScalar(Math.max(0.05, 1 - t * 0.75));
+        if (t >= 1) toRemove.push(p);
+        continue;
+      }
+
+      if (p.state === 'leaving') {
+        p.walkT += dt * 1.6;
+        p.z -= dt * 3.8;
+        p.visual.group.position.set(p.x, p.y, p.z);
+        p.visual.group.scale.setScalar(Math.max(0.05, 1 - p.walkT));
+        if (p.walkT >= 1) toRemove.push(p);
+      }
+    }
+
+    for (const r of toRemove) {
+      this.passengersGroup.remove(r.visual.group);
+      const idx = this.passengers.indexOf(r);
+      if (idx >= 0) this.passengers.splice(idx, 1);
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      pt.vy -= 9.8 * dt;
+      pt.mesh.position.x += pt.vx * dt;
+      pt.mesh.position.y += pt.vy * dt;
+      pt.mesh.position.z += pt.vz * dt;
+      pt.mesh.rotation.x += dt * 5;
+      pt.mesh.rotation.y += dt * 6;
+      const sc = Math.max(0.01, pt.life / pt.maxLife);
+      pt.mesh.scale.setScalar(sc);
+      if (pt.life <= 0) {
+        this.fxGroup.remove(pt.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+  }
+
+  private updatePopups(dt: number): void {
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      this.popups[i].life -= dt;
+      this.popups[i].y -= dt * 36;
+      if (this.popups[i].life <= 0) this.popups.splice(i, 1);
+    }
+  }
+
+  private emitHud(): void {
+    const activeSel = this.getTargetPassenger();
+    const queued = this.getQueuedPassengers();
+    const frontId = queued[0]?.id ?? null;
+
+    const tags: ProjectedPassengerTag[] = [];
+    for (const p of this.passengers) {
+      if (p.state === 'boarding' || p.state === 'security_walk' || p.state === 'leaving' || p.state === 'seated') {
+        continue;
+      }
+      const pt = this.projectPoint(p.x, 0.04, p.z + 0.55);
+      const ratio = Math.max(0, Math.min(1, p.patience / p.patienceMax));
+      tags.push({
+        id: p.id,
+        x: pt.x,
+        y: pt.y,
+        scale: p.id === activeSel?.id ? 1.06 : 0.94,
+        visible: pt.visible,
+        selected: p.id === activeSel?.id,
+        isFront: p.id === frontId,
+        kind: p.kind,
+        format: p.format,
+        revealed: p.revealed,
+        asleep: p.asleep,
+        city: p.city,
+        flag: p.flag,
+        flight: p.flight,
+        color: p.color,
+        textColor: p.textColor,
+        shape: p.shape,
+        patience: ratio,
+        mood: ratio > 0.5 ? 'happy' : ratio > 0.25 ? 'meh' : 'angry',
+        state: p.state === 'entering' ? 'walking' : p.state,
+        bobPhase: p.bobPhase,
+      });
+    }
+
+    const gateSigns: ProjectedGateSign[] = this.gates.map((g, idx) => {
+      const pt = this.projectPoint(g.signAnchor.x, g.signAnchor.y, g.signAnchor.z);
+      return {
+        gateId: g.def.id,
+        label: g.def.label,
+        x: pt.x,
+        y: pt.y,
+        side: g.def.side,
+        row: g.def.row,
+        city: g.dest.city,
+        flag: g.dest.flag,
+        flight: g.flight,
+        color: g.def.color,
+        darkColor: g.def.darkColor,
+        textColor: g.def.textColor,
+        shape: g.def.shape,
+        seatsFilled: g.seatsFilled,
+        seatsTotal: g.seatsTotal,
+        status: g.status,
+        statusTimer: g.statusMax > 0 ? Math.max(0, g.statusTimer / g.statusMax) : 0,
+        hotkey: String(idx + 1),
+        pulseWrong: g.pulseWrong > 0,
+        pulseRight: g.pulseRight > 0,
+        flipping: g.flipTimer > 0,
+        hovered: this.hoveredGateId === g.def.id,
+      };
+    });
+
+    const departures: DepartureRow[] = this.gates.map((g) => ({
+      flight: g.flight,
+      city: g.dest.city,
+      flag: g.dest.flag,
+      gate: g.def.label,
+      color: g.def.color,
+      status: g.status,
+    }));
+
+    this.callbacks.onHudUpdate({
+      score: this.score,
+      chain: this.chain,
+      bestChain: this.bestChain,
+      passesLeft: this.passesLeft,
+      rippingPassIndex: this.rippingPassIndex,
+      boarded: this.boardedCount,
+      processed: this.processedCount,
+      totalPassengers: this.stage.totalPassengers,
+      progress: this.stage.isEndless
+        ? (this.boardedCount % 12) / 12
+        : Math.min(1, this.processedCount / Math.max(1, this.stage.totalPassengers)),
+      queueCount: queued.length,
+      queueCapacity: this.stage.queueCapacity,
+      crowded: queued.length >= this.stage.queueCapacity - 1,
+      feverActive: this.feverActive,
+      finalRushActive: this.finalRushActive,
+      expressCharge: this.expressPoints / this.expressTarget,
+      expressActive: this.expressTimer > 0,
+      expressLeft: this.expressTimer / this.expressDuration,
+      twistActive: this.stage.twist,
+      isEndless: Boolean(this.stage.isEndless),
+      isBoss: Boolean(this.stage.isBoss),
+      coinsEarnedSoFar: this.coinsEarned,
+      securityPending: false,
+      selectedId: activeSel?.id ?? null,
+      bannerText: this.bannerText,
+      bannerTone: this.bannerTone,
+      tags,
+      gateSigns,
+      departures,
+      securityAnchor: null,
+      popups: this.popups.map(({ id, x, y, text, subtext, color }) => ({
+        id,
+        x,
+        y,
+        text,
+        subtext,
+        color,
+      })),
+    });
+  }
+
+  public dispose(): void {
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.resizeObserver.disconnect();
+    window.removeEventListener('keydown', this.keyHandler);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
