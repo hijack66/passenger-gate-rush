@@ -475,6 +475,10 @@ export class GateScene {
   private phase: GameplayPhase = 'briefing';
   private stage: AirportStage = AIRPORTS[0];
   private reduceMotion = false;
+  private isPortrait = false;
+  private concourseDecal!: THREE.Mesh;
+  private entryGroup!: THREE.Group;
+  private stanchionsGroup = new THREE.Group();
 
   // Simulation state
   private score = 0;
@@ -614,7 +618,7 @@ export class GateScene {
 
     // Open sunlit airport concourse promenade painted flush on the floor (ZERO conveyor belt!)
     this.walkwayTex = createConcourseFloorDecalTexture();
-    const concourseDecal = new THREE.Mesh(
+    this.concourseDecal = new THREE.Mesh(
       new THREE.PlaneGeometry(3.4, 9.8),
       new THREE.MeshBasicMaterial({
         map: this.walkwayTex,
@@ -622,9 +626,9 @@ export class GateScene {
         depthWrite: false,
       }),
     );
-    concourseDecal.rotation.x = -Math.PI / 2;
-    concourseDecal.position.set(0, 0.015, 0.95);
-    this.worldRoot.add(concourseDecal);
+    this.concourseDecal.rotation.x = -Math.PI / 2;
+    this.concourseDecal.position.set(0, 0.015, 0.95);
+    this.worldRoot.add(this.concourseDecal);
 
     // Brushed steel & velvet-rope airport queue stanchions flanking the entry & front check area
     this.steelTex = createBrushedSteelTexture();
@@ -647,28 +651,27 @@ export class GateScene {
     });
     this.railGoldMat = ropeMat;
 
-    // Stanchion posts with draped velvet ropes ONLY near the top arrivals funnel (leaving open floor to gates!)
+    this.worldRoot.add(this.stanchionsGroup);
     [-1.75, 1.75].forEach((rx) => {
       const postZs = [-3.3, -2.0, 4.4, 5.5];
       postZs.forEach((pz) => {
         const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.06, 12), stanchionMat);
         base.position.set(rx, 0.03, pz);
         addInkOutline(base, 28, 1.15);
-        this.worldRoot.add(base);
+        this.stanchionsGroup.add(base);
 
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.72, 10), steelWallMat);
         pole.position.set(rx, 0.39, pz);
         pole.castShadow = true;
         addInkOutline(pole, 28, 1.2);
-        this.worldRoot.add(pole);
+        this.stanchionsGroup.add(pole);
 
         const cap = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), stanchionMat);
         cap.position.set(rx, 0.78, pz);
         addInkOutline(cap, 28, 1.22);
-        this.worldRoot.add(cap);
+        this.stanchionsGroup.add(cap);
       });
 
-      // Draped velvet ropes between top pair and bottom pair
       [[-3.3, -2.0], [4.4, 5.5]].forEach(([zA, zB]) => {
         const midZ = (zA + zB) / 2;
         const len = Math.abs(zB - zA);
@@ -676,12 +679,13 @@ export class GateScene {
         rope.rotation.x = Math.PI / 2;
         rope.position.set(rx, 0.62, midZ);
         addInkOutline(rope, 28, 1.25);
-        this.worldRoot.add(rope);
+        this.stanchionsGroup.add(rope);
       });
     });
 
     // Terminal Entry Portal (Glass automatic arrivals doors at top of hall)
     const entry = new THREE.Group();
+    this.entryGroup = entry;
     entry.position.set(0, 0, -5.05);
 
     const body = new THREE.Mesh(
@@ -912,14 +916,38 @@ export class GateScene {
     }
     this.gates = [];
 
+    const pMode = this.isPortrait;
+    // Scale central concourse & stanchions cleanly for narrow portrait phones vs wide desktop
+    this.concourseDecal.scale.set(pMode ? 0.72 : 1.0, 1.0, 1.0);
+    this.stanchionsGroup.scale.set(pMode ? 0.74 : 1.0, 1.0, 1.0);
+    this.entryGroup.position.set(0, 0, pMode ? -5.35 : -5.05);
+    this.entryGroup.scale.setScalar(pMode ? 0.84 : 1.0);
+    if (this.landmarkObj) {
+      this.landmarkObj.position.set(pMode ? 2.55 : 3.45, 0, pMode ? -5.1 : -4.45);
+      this.landmarkObj.scale.setScalar(pMode ? 0.66 : 0.84);
+    }
+
     const defs = stage.gates;
     const rowCount = Math.ceil(defs.length / 2);
-    const zRows =
-      rowCount === 1
+    const zRows = pMode
+      ? rowCount === 1
+        ? [0.65]
+        : rowCount === 2
+          ? [-1.65, 2.35]
+          : [-2.85, 0.55, 3.85]
+      : rowCount === 1
         ? [1.1]
         : rowCount === 2
           ? [-1.25, 2.75]
           : [-2.45, 0.85, 4.15];
+
+    const counterX = pMode ? 2.95 : 5.25;
+    const stickerX = pMode ? 1.95 : 3.55;
+    const stickerW = pMode ? 2.15 : 3.85;
+    const stickerH = pMode ? 1.48 : 2.0;
+    const signX = pMode ? 2.85 : 5.95;
+    const signY = pMode ? 3.05 : 3.45;
+    const planeX = pMode ? 5.65 : 8.95;
 
     const usedDest = new Set<string>();
     const steelMat = new THREE.MeshStandardMaterial({
@@ -954,11 +982,11 @@ export class GateScene {
         depthWrite: false,
       });
       const floorSticker = new THREE.Mesh(
-        new THREE.PlaneGeometry(3.85, 2.0),
+        new THREE.PlaneGeometry(stickerW, stickerH),
         floorStickerMat,
       );
       floorSticker.rotation.x = -Math.PI / 2;
-      floorSticker.position.set(xDir * 3.55, 0.016, z);
+      floorSticker.position.set(xDir * stickerX, 0.016, z);
       this.gatesGroup.add(floorSticker);
 
       // Actual Airport Boarding Counter Desk (brushed steel + gate-colored front fascia + monitor + scanner!)
@@ -967,7 +995,8 @@ export class GateScene {
         gradientMap: getToonGradient(),
       });
       const counterGroup = new THREE.Group();
-      counterGroup.position.set(xDir * 5.25, 0, z);
+      counterGroup.position.set(xDir * counterX, 0, z);
+      if (pMode) counterGroup.scale.setScalar(0.86);
 
       // Main counter desk body
       const deskBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.92, 2.25), steelMat);
@@ -1021,7 +1050,6 @@ export class GateScene {
       const glassDoorFrame = new THREE.Group();
       glassDoorFrame.position.set(xDir * 0.95, 0, 0);
 
-      // Brushed-steel doorway pillars & top transom beam
       [-0.95, 0.95].forEach((pz) => {
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.05, 0.18), steelMat);
         post.position.set(0, 1.02, pz);
@@ -1035,7 +1063,6 @@ export class GateScene {
       addInkOutline(transom);
       glassDoorFrame.add(transom);
 
-      // Two translucent automatic sliding glass door panels with vertical steel handles
       const boardGlassMat = new THREE.MeshStandardMaterial({
         color: '#bae6fd',
         transparent: true,
@@ -1056,15 +1083,15 @@ export class GateScene {
       counterGroup.add(glassDoorFrame);
 
       // Gate boarding lounge bench beyond the glass doors
-      const loungeBench = buildAirportProp('prop_7', 1.75);
-      loungeBench.position.set(xDir * 1.9, 0.01, -0.85);
+      const loungeBench = buildAirportProp('prop_7', 1.65);
+      loungeBench.position.set(xDir * 1.85, 0.01, -0.82);
       counterGroup.add(loungeBench);
 
       this.gatesGroup.add(counterGroup);
 
       // Parked cartoon airliner visible outside each gate on the tarmac!
-      const planeGroup = buildAirplaneProp(3.15);
-      const planeBaseX = xDir * 8.95;
+      const planeGroup = buildAirplaneProp(pMode ? 2.45 : 3.15);
+      const planeBaseX = xDir * planeX;
       const planeBaseZ = z - 0.15;
       planeGroup.position.set(planeBaseX, 0.02, planeBaseZ);
       if (xDir < 0) planeGroup.scale.x = -1;
@@ -1072,10 +1099,10 @@ export class GateScene {
 
       // Clickable hit pad covering the floor sticker & boarding counter
       const hitMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(4.8, 1.8, 2.4),
+        new THREE.BoxGeometry(pMode ? 3.2 : 4.8, 1.8, 2.3),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
-      hitMesh.position.set(xDir * 4.2, 0.85, z);
+      hitMesh.position.set(xDir * (pMode ? 2.5 : 4.2), 0.85, z);
       hitMesh.userData.gateId = def.id;
       this.gatesGroup.add(hitMesh);
 
@@ -1099,7 +1126,7 @@ export class GateScene {
         doorL,
         doorR,
         doorOpen: 0,
-        signAnchor: new THREE.Vector3(xDir * 5.95, 3.45, z),
+        signAnchor: new THREE.Vector3(xDir * signX, signY, z),
         planeGroup,
         planeBaseX,
         planeBaseZ,
@@ -1114,33 +1141,51 @@ export class GateScene {
     while (this.propsGroup.children.length > 0) {
       this.propsGroup.remove(this.propsGroup.children[0]);
     }
-    // Lively, realistic airport terminal facilities — shops, café, duty-free, vending, benches & plants!
-    const placements: Array<{ id: string; x: number; z: number; size: number }> = [
-      // Upper terminal concourse shops & departures
-      { id: 'shop_cafe', x: -6.9, z: -4.55, size: 2.55 }, // Cozy Airport Coffee Shop
-      { id: 'prop_8', x: -3.55, z: -4.75, size: 2.25 }, // Departures Board
-      { id: 'prop_10', x: -2.15, z: -4.65, size: 1.35 }, // Potted Plant
-      { id: 'prop_10', x: 2.2, z: -4.65, size: 1.35 }, // Potted Plant
-      { id: 'shop_dutyfree', x: 6.85, z: -4.55, size: 2.55 }, // Duty-Free Store
-      { id: 'shop_vending', x: 5.05, z: -4.65, size: 1.45 }, // Snack & Drink Vending Machine
+    const pMode = this.isPortrait;
 
-      // Lower terminal lounge, gift shop, newsstand, info desk & seating areas
-      { id: 'shop_gift', x: -6.9, z: 5.45, size: 2.45 }, // Gift & Souvenir Shop
-      { id: 'shop_news', x: 6.9, z: 5.45, size: 2.45 }, // Airport Newsstand / Bookstore
-      { id: 'shop_info', x: -3.35, z: 5.75, size: 1.75 }, // Blue Information Booth
-      { id: 'prop_9', x: 3.05, z: 5.65, size: 1.6 }, // Directional Gate Signpost
-      { id: 'prop_3', x: -1.95, z: 5.85, size: 1.25 }, // Luggage Push Trolley
-      { id: 'prop_10', x: -5.15, z: 5.65, size: 1.35 }, // Lower Left Plant
-      { id: 'prop_10', x: 5.15, z: 5.65, size: 1.35 }, // Lower Right Plant
-    ];
-    if (stage.gates.length <= 4) {
-      placements.push(
-        { id: 'prop_7', x: -4.55, z: 4.35, size: 1.85 }, // Waiting Lounge Bench Left
-        { id: 'prop_7', x: 4.55, z: 4.35, size: 1.85 }, // Waiting Lounge Bench Right
-        { id: 'prop_7', x: -4.85, z: -2.4, size: 1.7 }, // Upper Waiting Bench Left
-        { id: 'prop_7', x: 4.85, z: -2.4, size: 1.7 }, // Upper Waiting Bench Right
-      );
-    }
+    // On portrait phones, tuck shops cleanly along top & bottom terminal edges so center walking + gates fill ~90% width!
+    const placements: Array<{ id: string; x: number; z: number; size: number }> = pMode
+      ? [
+          // Top terminal edge (flanking Arrivals & Departures)
+          { id: 'shop_cafe', x: -3.25, z: -6.1, size: 1.95 },
+          { id: 'prop_8', x: -1.65, z: -5.2, size: 1.5 },
+          { id: 'shop_dutyfree', x: 3.3, z: -6.1, size: 1.95 },
+          { id: 'shop_vending', x: 1.85, z: -5.3, size: 1.15 },
+          // Bottom terminal edge (below check line, above thumb gate dock)
+          { id: 'shop_gift', x: -3.15, z: 6.15, size: 1.85 },
+          { id: 'shop_info', x: -1.45, z: 6.2, size: 1.35 },
+          { id: 'prop_9', x: 1.45, z: 6.2, size: 1.3 },
+          { id: 'shop_news', x: 3.15, z: 6.15, size: 1.85 },
+          { id: 'prop_7', x: -2.45, z: 4.55, size: 1.4 },
+          { id: 'prop_7', x: 2.45, z: 4.55, size: 1.4 },
+          { id: 'prop_10', x: -3.7, z: 4.6, size: 1.05 },
+          { id: 'prop_10', x: 3.7, z: 4.6, size: 1.05 },
+        ]
+      : [
+          // Wide panoramic desktop / landscape layout
+          { id: 'shop_cafe', x: -6.9, z: -4.55, size: 2.55 },
+          { id: 'prop_8', x: -3.55, z: -4.75, size: 2.25 },
+          { id: 'prop_10', x: -2.15, z: -4.65, size: 1.35 },
+          { id: 'prop_10', x: 2.2, z: -4.65, size: 1.35 },
+          { id: 'shop_dutyfree', x: 6.85, z: -4.55, size: 2.55 },
+          { id: 'shop_vending', x: 5.05, z: -4.65, size: 1.45 },
+          { id: 'shop_gift', x: -6.9, z: 5.45, size: 2.45 },
+          { id: 'shop_news', x: 6.9, z: 5.45, size: 2.45 },
+          { id: 'shop_info', x: -3.35, z: 5.75, size: 1.75 },
+          { id: 'prop_9', x: 3.05, z: 5.65, size: 1.6 },
+          { id: 'prop_3', x: -1.95, z: 5.85, size: 1.25 },
+          { id: 'prop_10', x: -5.15, z: 5.65, size: 1.35 },
+          { id: 'prop_10', x: 5.15, z: 5.65, size: 1.35 },
+          ...(stage.gates.length <= 4
+            ? [
+                { id: 'prop_7', x: -4.55, z: 4.35, size: 1.85 },
+                { id: 'prop_7', x: 4.55, z: 4.35, size: 1.85 },
+                { id: 'prop_7', x: -4.85, z: -2.4, size: 1.7 },
+                { id: 'prop_7', x: 4.85, z: -2.4, size: 1.7 },
+              ]
+            : []),
+        ];
+
     for (const p of placements) {
       const obj = buildAirportProp(p.id, p.size);
       obj.position.set(p.x, 0.01, p.z);
@@ -1462,7 +1507,7 @@ export class GateScene {
     p.walkStartZ = p.z;
     p.seatIndex = gate.seatsFilled;
     p.scanTimer = 0.5;
-    p.walkEndX = gate.xDir * 4.32;
+    p.walkEndX = gate.xDir * (this.isPortrait ? 2.15 : 4.32);
     p.walkEndZ = gate.z + 0.15;
 
     if (this.selectedId === p.id) this.selectedId = null;
@@ -1965,13 +2010,24 @@ export class GateScene {
     const aspect = w / h;
     this.camera.aspect = aspect;
 
+    const wantPortrait = aspect < 0.85;
+    if (wantPortrait !== this.isPortrait) {
+      this.isPortrait = wantPortrait;
+      if (this.gates.length > 0) {
+        this.rebuildGates(this.stage);
+        this.rebuildAirportProps(this.stage);
+      }
+    }
+
     if (aspect < 0.62) {
-      this.baseCamPos.set(0, 18.6, 14.8);
-      this.baseCamLook.set(0, 0, 0.8);
-    } else if (aspect < 1.0) {
-      this.baseCamPos.set(0, 16.8, 13.4);
+      // Close & bold portrait phone framing: passengers & boarding counters fill ~90% width!
+      this.baseCamPos.set(0, 14.4, 9.6);
+      this.baseCamLook.set(0, 0, 0.85);
+    } else if (aspect < 0.85) {
+      this.baseCamPos.set(0, 14.0, 9.8);
       this.baseCamLook.set(0, 0, 0.8);
     } else {
+      // Wide panoramic desktop / landscape framing
       this.baseCamPos.set(0, 15.6, 12.6);
       this.baseCamLook.set(0, 0, 0.85);
     }
@@ -2447,7 +2503,7 @@ export class GateScene {
             p.walkT = 0;
             p.walkStartX = p.x;
             p.walkStartZ = p.z;
-            p.walkEndX = g.xDir * (6.95 + (p.seatIndex % 3) * 0.36);
+            p.walkEndX = g.xDir * ((this.isPortrait ? 4.35 : 6.95) + (p.seatIndex % 3) * 0.3);
             p.walkEndZ = g.z + (p.seatIndex % 2 === 0 ? -0.58 : 0.32);
           }
         }

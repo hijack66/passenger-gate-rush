@@ -4,6 +4,7 @@
   "description": "Direct walking airport passengers to their departure gates across 30 iconic cities worldwide.",
   "start_url": "./",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#24cfa6",
   "theme_color": "#4cc4ff",
   "icons": [

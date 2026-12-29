@@ -1333,6 +1333,123 @@ button:disabled {
   box-shadow: 0 5px 0 #0d1024;
   min-width: 142px;
 }
+
+/* Mobile-First Thumb Gate Dock (hidden on desktop, docked comfortably at bottom on phones) */
+.mobile-gate-dock {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .hud-topbar {
+    top: max(6px, env(safe-area-inset-top));
+    left: 8px;
+    right: 8px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .hud-city-pill {
+    display: none;
+  }
+  .hud-center-cluster {
+    min-width: 0;
+    flex: 1;
+  }
+  .hud-progress-wrap {
+    padding: 5px 8px;
+  }
+  .hud-progress-meta {
+    font-size: 0.62rem;
+  }
+  .bp-ticket {
+    height: 26px;
+    font-size: 0.64rem;
+  }
+  .hud-score-pill {
+    padding: 4px 9px;
+  }
+  .hs-val {
+    font-size: 0.98rem;
+  }
+  .gate-sign-btn {
+    min-width: 86px;
+    padding: 4px 7px 5px;
+    border-radius: 12px;
+    border-width: 2.5px;
+    box-shadow: 0 3px 0 #1b1f3e;
+  }
+  .gs-flight,
+  .gs-hotkey {
+    display: none;
+  }
+  .gs-city {
+    font-size: 0.78rem;
+  }
+  .seat-dot {
+    width: 7px;
+    height: 7px;
+  }
+  .mobile-gate-dock {
+    display: block;
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    z-index: 20;
+  }
+  .mgd-grid {
+    display: grid;
+    gap: 8px;
+  }
+  .mgd-grid.cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .mgd-grid.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .mgd-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 12px 8px;
+    border-radius: 16px;
+    background: var(--gate-col);
+    color: var(--gate-text);
+    border: 3px solid #1b1f3e;
+    box-shadow: 0 5px 0 #1b1f3e, 0 8px 16px rgba(27, 31, 62, 0.25);
+    font-family: var(--font-brand);
+    font-size: 0.92rem;
+    transition: transform 0.1s ease;
+  }
+  .mgd-btn:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow: 0 2px 0 #1b1f3e;
+  }
+  .mgd-code {
+    background: #1b1f3e;
+    color: #ffcf2e;
+    font-size: 0.7rem;
+    padding: 2px 5px;
+    border-radius: 6px;
+  }
+  .mgd-city {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mgd-seats {
+    font-size: 0.68rem;
+    opacity: 0.85;
+    font-family: var(--font-ui);
+    font-weight: 800;
+  }
+  .express-fab {
+    bottom: max(76px, calc(env(safe-area-inset-bottom) + 70px));
+    right: 10px;
+    min-width: 112px;
+    padding: 7px 11px;
+  }
+}
 .express-fab.ready {
   background: linear-gradient(180deg, #22d3ee 0%, #0284c7 100%);
   color: #ffffff;

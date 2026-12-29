@@ -258,6 +258,33 @@ export function GameplayHUD({
         </button>
       )}
 
+      {/* Thumb-Friendly Mobile Bottom Gate Bar (visible on phones <=720px alongside 3D tapping & swiping) */}
+      <div className="mobile-gate-dock ui-interactive" aria-label="Quick Gate Controls">
+        <div className={`mgd-grid cols-${Math.min(3, Math.max(2, hud.gateSigns.length))}`}>
+          {hud.gateSigns.map((g) => (
+            <button
+              key={g.gateId}
+              type="button"
+              className={`mgd-btn status-${g.status} ${g.pulseRight ? 'pulse-right' : ''} ${g.pulseWrong ? 'pulse-wrong' : ''}`}
+              style={{
+                '--gate-col': g.color,
+                '--gate-dark': g.darkColor,
+                '--gate-text': g.textColor,
+              } as React.CSSProperties}
+              disabled={!isInteractive}
+              onClick={() => onGateTap(g.gateId)}
+            >
+              <span className="mgd-code">{g.label}</span>
+              <CountryFlag flag={g.flag} size={17} />
+              <span className="mgd-city">{g.city}</span>
+              <span className="mgd-seats">
+                {g.seatsFilled}/{g.seatsTotal}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Express Lane Power-Up Button (bottom-right) */}
       <button
         type="button"
