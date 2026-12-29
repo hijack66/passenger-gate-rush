@@ -6,12 +6,11 @@ export interface PassengerVisualHandle {
   group: THREE.Group;
   bodyPivot: THREE.Group;
   spriteMesh: THREE.Mesh;
-  leftFoot: THREE.Mesh;
-  rightFoot: THREE.Mesh;
   halo?: THREE.Mesh;
   baseY: number;
   baseWidth: number;
   facingDir: 1 | -1;
+  setFrame: (frameIndex: number) => void;
 }
 
 export interface GateAgentVisualHandle {
@@ -21,6 +20,7 @@ export interface GateAgentVisualHandle {
   baseY: number;
 }
 
+const imageCache = new Map<string, HTMLImageElement>();
 const textureCache = new Map<string, THREE.Texture>();
 const aspectCache = new Map<string, { w: number; h: number }>();
 const planeGeo = new THREE.PlaneGeometry(1, 1);
@@ -32,9 +32,22 @@ const shadowMat = new THREE.MeshBasicMaterial({
   depthWrite: false,
 });
 
-const footGeo = new THREE.CapsuleGeometry(0.11, 0.16, 4, 8);
-const footMat = new THREE.MeshToonMaterial({ color: '#1b1f3e' });
-const footSoleMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+function loadCachedImage(rawUrl: string, onLoad: (img: HTMLImageElement) => void): void {
+  const url = resolveSpriteUrl(rawUrl);
+  const existing = imageCache.get(url);
+  if (existing) {
+    if (existing.complete && existing.naturalWidth > 0) {
+      onLoad(existing);
+    } else {
+      existing.addEventListener('load', () => onLoad(existing), { once: true });
+    }
+    return;
+  }
+  const img = new Image();
+  img.addEventListener('load', () => onLoad(img), { once: true });
+  img.src = url;
+  imageCache.set(url, img);
+}
 
 export function getPngTexture(rawUrl: string, onDims?: (w: number, h: number) => void): THREE.Texture {
   const url = resolveSpriteUrl(rawUrl);
@@ -50,16 +63,14 @@ export function getPngTexture(rawUrl: string, onDims?: (w: number, h: number) =>
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 8;
 
-  const img = new Image();
-  img.onload = () => {
+  loadCachedImage(rawUrl, (img) => {
     tex.image = img;
     tex.needsUpdate = true;
     if (img.naturalWidth > 0) {
       aspectCache.set(url, { w: img.naturalWidth, h: img.naturalHeight });
       if (onDims) onDims(img.naturalWidth, img.naturalHeight);
     }
-  };
-  img.src = url;
+  });
   textureCache.set(url, tex);
   return tex;
 }
@@ -70,18 +81,12 @@ const HALO_COLORS: Partial<Record<PassengerKind, string>> = {
   crew: '#475569',
 };
 
-function makeCartoonShoe(): THREE.Mesh {
-  const shoe = new THREE.Mesh(footGeo, footMat);
-  shoe.rotation.x = Math.PI / 2;
-  shoe.castShadow = true;
-  const sole = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.34), footSoleMat);
-  sole.position.set(0, -0.07, 0);
-  shoe.add(sole);
-  return shoe;
-}
-
+/**
+ * Builds a 2.5D cartoon passenger standee backed by a true 4-frame horizontal walk-cycle strip!
+ * Each passenger instance gets its own lightweight UV-offset texture so every traveler walks independently.
+ */
 export function buildPassengerStandee(
-  spriteUrl: string,
+  stripKey: string,
   kind: PassengerKind,
   scaleMult = 1.0,
 ): PassengerVisualHandle {
@@ -110,67 +115,60 @@ export function buildPassengerStandee(
     group.add(halo);
   }
 
-  // Articulated stepping shoes right at ground level for true alternating walking strides (no hopping!)
-  const leftFoot = makeCartoonShoe();
-  leftFoot.position.set(-0.2, 0.11, 0);
-  group.add(leftFoot);
-
-  const rightFoot = makeCartoonShoe();
-  rightFoot.position.set(0.2, 0.11, 0);
-  group.add(rightFoot);
-
-  // Body pivot anchored at the ground so walking waddle rolls naturally from the feet up
   const bodyPivot = new THREE.Group();
-  bodyPivot.position.set(0, 0.08, 0);
+  bodyPivot.position.set(0, 0.04, 0);
   group.add(bodyPivot);
 
-  const maxWorld = 1.92 * scaleMult;
+  // Per-passenger UV-windowed texture (4 frames horizontally: each frame is 220x260)
+  const frameCount = 4;
+  const tex = new THREE.Texture();
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(1 / frameCount, 1);
+  tex.offset.set(1 / frameCount, 0); // start on clean standing/passing frame
+
+  loadCachedImage(stripKey, (img) => {
+    tex.image = img;
+    tex.needsUpdate = true;
+  });
+
+  const maxH = 2.02 * scaleMult;
+  const frameW = maxH * (220 / 260); // exact frame cell aspect ratio!
   const spriteMat = new THREE.MeshBasicMaterial({
+    map: tex,
     transparent: true,
-    alphaTest: 0.2,
+    alphaTest: 0.18,
     side: THREE.DoubleSide,
     color: '#ffffff',
   });
 
   const spriteMesh = new THREE.Mesh(planeGeo, spriteMat);
-  spriteMesh.scale.set(maxWorld * 0.62, maxWorld, 1);
+  spriteMesh.scale.set(frameW, maxH, 1);
   spriteMesh.rotation.x = -0.44;
-  spriteMesh.position.set(0, maxWorld * 0.48, 0);
+  spriteMesh.position.set(0, maxH * 0.48, 0);
   bodyPivot.add(spriteMesh);
 
-  const handle: PassengerVisualHandle = {
+  let currentFrame = 1;
+  const setFrame = (frameIndex: number) => {
+    const f = ((frameIndex % frameCount) + frameCount) % frameCount;
+    if (f === currentFrame) return;
+    currentFrame = f;
+    tex.offset.x = f / frameCount;
+  };
+
+  return {
     group,
     bodyPivot,
     spriteMesh,
-    leftFoot,
-    rightFoot,
     halo,
-    baseY: maxWorld * 0.48,
-    baseWidth: maxWorld * 0.62,
+    baseY: maxH * 0.48,
+    baseWidth: frameW,
     facingDir: 1,
+    setFrame,
   };
-
-  const applyAspect = (iw: number, ih: number) => {
-    if (!iw || !ih) return;
-    if (iw >= ih) {
-      const h = maxWorld * (ih / iw);
-      handle.baseWidth = maxWorld;
-      spriteMesh.scale.set(handle.baseWidth * handle.facingDir, h, 1);
-      handle.baseY = h * 0.48;
-      spriteMesh.position.y = handle.baseY;
-    } else {
-      const w = maxWorld * (iw / ih);
-      handle.baseWidth = w;
-      spriteMesh.scale.set(handle.baseWidth * handle.facingDir, maxWorld, 1);
-      handle.baseY = maxWorld * 0.48;
-      spriteMesh.position.y = handle.baseY;
-    }
-  };
-
-  spriteMat.map = getPngTexture(spriteUrl, applyAspect);
-  spriteMat.needsUpdate = true;
-
-  return handle;
 }
 
 /** Uniformed Airport Gate Agent sitting behind a boarding counter with an animated scanner beam! */
@@ -195,7 +193,6 @@ export function buildGateAgentStandee(agentIndex: number, xDir: -1 | 1): GateAge
     baseY: maxWorld * 0.46,
   };
 
-  // Glowing green scan cone that flashes toward the passenger when checking their boarding pass!
   const beamGeo = new THREE.ConeGeometry(0.42, 0.95, 16, 1, true);
   const beamMat = new THREE.MeshBasicMaterial({
     color: '#4ade80',

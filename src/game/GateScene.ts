@@ -2190,12 +2190,12 @@ export class GateScene {
     p: ActivePassenger,
     moving: boolean,
     dirX: number,
-    dirZ: number,
+    _dirZ: number,
     urgent = false,
   ): void {
     const v = p.visual;
-    // Turn character sprite left/right toward their walking direction
-    if (Math.abs(dirX) > 0.15) {
+    // Flip character sprite cleanly to face left or right toward their walking direction
+    if (Math.abs(dirX) > 0.12) {
       const wantDir: 1 | -1 = dirX < 0 ? -1 : 1;
       if (v.facingDir !== wantDir) {
         v.facingDir = wantDir;
@@ -2204,31 +2204,17 @@ export class GateScene {
     }
 
     if (moving) {
-      const stride = Math.sin(p.bobPhase);
-      const liftL = Math.max(0, Math.cos(p.bobPhase)) * 0.08;
-      const liftR = Math.max(0, -Math.cos(p.bobPhase)) * 0.08;
-      const angle = Math.atan2(dirX, dirZ);
-      const stepDist = 0.24;
-      const fx = Math.sin(angle) * stepDist;
-      const fz = Math.cos(angle) * stepDist;
-
-      // Alternating left & right shoes step forward and back along the walk direction
-      v.leftFoot.position.set(-0.2 + fx * stride, 0.11 + liftL, fz * stride);
-      v.rightFoot.position.set(0.2 - fx * stride, 0.11 + liftR, -fz * stride);
-      v.leftFoot.rotation.y = angle;
-      v.rightFoot.rotation.y = angle;
-
-      // Smooth side-to-side walking waddle (NO hopping!)
-      v.bodyPivot.rotation.z = stride * 0.085;
-      v.bodyPivot.position.y = 0.08 + Math.abs(stride) * 0.022;
+      // True 4-frame hand-drawn walk cycle (0: Left step, 1: Passing, 2: Right step, 3: Passing)
+      const frameIdx = Math.floor(p.bobPhase * 0.95) % 4;
+      v.setFrame(frameIdx);
+      // Grounded natural gait (zero hopping!)
+      v.bodyPivot.rotation.z = 0;
+      v.bodyPivot.position.y = 0.04;
     } else {
-      // Standing / waiting: feet settle cleanly on ground, gentle breathing (or impatient tap if urgent)
-      v.leftFoot.position.set(-0.2, 0.11, 0);
-      v.rightFoot.position.set(0.2, 0.11, 0);
-      v.leftFoot.rotation.y = 0;
-      v.rightFoot.rotation.y = 0;
-      v.bodyPivot.rotation.z = urgent ? Math.sin(this.elapsed * 14) * 0.06 : 0;
-      v.bodyPivot.position.y = 0.08 + Math.sin(this.elapsed * 3.5 + p.id) * 0.015;
+      // Standing / waiting at boarding check line or counter: hold clean passing/standing frame
+      v.setFrame(1);
+      v.bodyPivot.rotation.z = urgent ? Math.sin(this.elapsed * 12) * 0.045 : 0;
+      v.bodyPivot.position.y = 0.04;
     }
   }
 
