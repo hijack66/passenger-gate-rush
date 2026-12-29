@@ -1359,6 +1359,8 @@ button:disabled {
   }
   .hud-progress-meta {
     font-size: 0.62rem;
+    gap: 6px;
+    white-space: nowrap;
   }
   .bp-ticket {
     height: 26px;
@@ -1376,6 +1378,11 @@ button:disabled {
     border-radius: 12px;
     border-width: 2.5px;
     box-shadow: 0 3px 0 #1b1f3e;
+  }
+  @media (max-width: 540px) {
+    .gate-sign-btn {
+      display: none;
+    }
   }
   .gs-flight,
   .gs-hotkey {
