@@ -6,7 +6,8 @@ export type PassengerKind =
   | 'vip' // gold pass, impatient, 2× points if seated in time
   | 'family' // parent + child: walks slower, takes 2 seats
   | 'sleepy' // dozes off in the queue — tap to wake before routing
-  | 'crew' // airline crew: walks through on their own — never route them
+  | 'crew' // background transit airport staff: walks through harmlessly, optional click/drag to clear faster with zero penalty
+  | 'crew_flight' // interactive flight crew (captain/attendant) assigned to a flight: click/drag to their boarding gate!
   | 'security' // suspicious passport — send to Passport Control
   | 'assist' // wheelchair: slow, generous patience, +assist bonus
   | 'runner' // last-call runner: very short patience, sprints

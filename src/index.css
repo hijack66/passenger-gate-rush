@@ -1244,6 +1244,10 @@ button:disabled {
   background: #38bdf8;
   color: #1b1f3e;
 }
+.pt-badge.crew {
+  background: #2563eb;
+  color: #ffffff;
+}
 .pt-main {
   display: flex;
   align-items: center;
@@ -1355,11 +1359,11 @@ button:disabled {
     flex: 1;
   }
   .hud-progress-wrap {
-    padding: 5px 8px;
+    padding: 4px 7px;
   }
   .hud-progress-meta {
-    font-size: 0.62rem;
-    gap: 6px;
+    font-size: 0.56rem;
+    gap: 4px;
     white-space: nowrap;
   }
   .bp-ticket {

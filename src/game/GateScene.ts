@@ -4,9 +4,7 @@ import { buildLandmark } from './landmarks';
 import {
   buildAirplaneProp,
   buildAirportProp,
-  buildGateAgentStandee,
   buildPassengerStandee,
-  type GateAgentVisualHandle,
   type PassengerVisualHandle,
 } from './passengerBuilder';
 import { pickPassengerSprite } from './passengerCatalog';
@@ -43,8 +41,8 @@ interface GateRuntime {
   archMat: THREE.MeshToonMaterial;
   scannerMat: THREE.MeshBasicMaterial;
   floorStickerMat: THREE.MeshBasicMaterial;
-  agent: GateAgentVisualHandle;
-  agentBounce: number;
+  jetBridgeGroup: THREE.Group;
+  jetBridgeBaseX: number;
   doorL: THREE.Mesh;
   doorR: THREE.Mesh;
   doorOpen: number;
@@ -87,11 +85,13 @@ interface ActivePassenger {
     | 'boarding'
     | 'security_walk'
     | 'crew'
+    | 'crew_clear'
     | 'leaving';
   targetGate?: GateRuntime;
   seatIndex: number;
   walkT: number;
   scanTimer: number;
+  waypoints: Array<{ x: number; z: number }>;
   walkStartX: number;
   walkStartZ: number;
   walkEndX: number;
@@ -400,41 +400,6 @@ function createBrushedSteelTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createDeparturesScreenTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 144;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#1b1f3e';
-  ctx.fillRect(0, 0, 256, 144);
-  ctx.fillStyle = '#1e50c9';
-  ctx.beginPath();
-  ctx.roundRect(12, 12, 232, 120, 14);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.beginPath();
-  ctx.roundRect(20, 18, 216, 36, 10);
-  ctx.fill();
-  ctx.fillStyle = '#ffcf2e';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText('DEPARTURES', 32, 42);
-  ctx.fillStyle = '#7dd3fc';
-  for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.roundRect(28, 62 + i * 20, 136 - i * 14, 11, 5);
-    ctx.fill();
-    ctx.fillStyle = '#ffcf2e';
-    ctx.beginPath();
-    ctx.roundRect(184, 62 + i * 20, 40, 11, 5);
-    ctx.fill();
-    ctx.fillStyle = '#7dd3fc';
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-
 
 export class GateScene {
   private container: HTMLElement;
@@ -539,7 +504,7 @@ export class GateScene {
   private resizeObserver: ResizeObserver;
   private keyHandler: (e: KeyboardEvent) => void;
 
-  private readonly entryZ = -3.7;
+  private readonly entryZ = -5.05;
   private readonly securityZ = 6.15;
 
   constructor(container: HTMLElement, callbacks: GateSceneCallbacks) {
@@ -683,91 +648,93 @@ export class GateScene {
       });
     });
 
-    // Terminal Entry Portal (Glass automatic arrivals doors at top of hall)
+    // Sleek Airport Automatic Glass Sliding Door Entrance (replaces the old emitter box!)
     const entry = new THREE.Group();
     this.entryGroup = entry;
-    entry.position.set(0, 0, -5.05);
+    entry.position.set(0, 0, -4.65);
 
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(4.0, 2.75, 2.15),
-      new THREE.MeshToonMaterial({ color: '#eef3fb', gradientMap: getToonGradient() }),
-    );
-    body.position.y = 1.38;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    addInkOutline(body);
-    entry.add(body);
-
-    const cobaltBand = new THREE.Mesh(
-      new THREE.BoxGeometry(4.05, 0.26, 2.2),
-      new THREE.MeshToonMaterial({ color: '#2b82f6', gradientMap: getToonGradient() }),
-    );
-    cobaltBand.position.y = 2.46;
-    addInkOutline(cobaltBand);
-    entry.add(cobaltBand);
-
-    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.22, 2.3), steelWallMat);
-    roofTrim.position.y = 2.72;
-    roofTrim.castShadow = true;
-    addInkOutline(roofTrim);
-    entry.add(roofTrim);
-
-    const mouth = new THREE.Mesh(
-      new THREE.BoxGeometry(2.7, 2.15, 0.2),
-      new THREE.MeshBasicMaterial({ color: '#111528' }),
-    );
-    mouth.position.set(0, 1.12, 1.02);
-    entry.add(mouth);
-
-    const glassMat = new THREE.MeshStandardMaterial({
+    // Clear airport glass facade flanking the automatic sliding doors
+    const facadeGlassMat = new THREE.MeshStandardMaterial({
+      color: '#e0f2fe',
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.08,
+      metalness: 0.18,
+    });
+    const slidingGlassMat = new THREE.MeshStandardMaterial({
       color: '#93c5fd',
       transparent: true,
-      opacity: 0.62,
-      roughness: 0.12,
-      metalness: 0.2,
+      opacity: 0.56,
+      roughness: 0.08,
+      metalness: 0.22,
     });
-    this.doorLeft = new THREE.Mesh(new THREE.BoxGeometry(1.28, 2.02, 0.06), glassMat);
-    this.doorLeft.position.set(-0.64, 1.08, 1.12);
+
+    // Left & right stationary glass sidelights with brushed-steel mullions
+    [-1.78, 1.78].forEach((sx) => {
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 2.22, 0.08), facadeGlassMat);
+      sideGlass.position.set(sx, 1.12, 0);
+      addInkOutline(sideGlass);
+      entry.add(sideGlass);
+    });
+
+    // Vertical brushed-steel architectural frame columns
+    [-2.26, -1.3, 1.3, 2.26].forEach((px) => {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.48, 0.22), steelWallMat);
+      col.position.set(px, 1.24, 0);
+      col.castShadow = true;
+      addInkOutline(col);
+      entry.add(col);
+    });
+
+    // Sleek overhead brushed-steel & airport-blue transom canopy with sensor bar
+    const headerBeam = new THREE.Mesh(new THREE.BoxGeometry(4.72, 0.34, 0.38), steelWallMat);
+    headerBeam.position.set(0, 2.42, 0);
+    headerBeam.castShadow = true;
+    addInkOutline(headerBeam);
+    entry.add(headerBeam);
+
+    const blueTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(4.76, 0.14, 0.42),
+      new THREE.MeshToonMaterial({ color: '#2b82f6', gradientMap: getToonGradient() }),
+    );
+    blueTrim.position.set(0, 2.64, 0);
+    addInkOutline(blueTrim);
+    entry.add(blueTrim);
+
+    // Motion sensor bar centered above the glass sliding doors
+    const sensorBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.64, 0.1, 0.14),
+      new THREE.MeshBasicMaterial({ color: '#1b1f3e' }),
+    );
+    sensorBar.position.set(0, 2.28, 0.2);
+    entry.add(sensorBar);
+
+    const sensorLed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.05, 0.04),
+      new THREE.MeshBasicMaterial({ color: '#22c55e' }),
+    );
+    sensorLed.position.set(0, 2.28, 0.28);
+    entry.add(sensorLed);
+
+    // Two wide automatic glass sliding door panels with chrome vertical handles!
+    this.doorLeft = new THREE.Mesh(new THREE.BoxGeometry(1.24, 2.2, 0.06), slidingGlassMat);
+    this.doorLeft.position.set(-0.62, 1.11, 0.06);
     addInkOutline(this.doorLeft);
+    const handleL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.56, 0.1), steelWallMat);
+    handleL.position.set(0.5, 0, 0.04);
+    this.doorLeft.add(handleL);
     entry.add(this.doorLeft);
 
-    this.doorRight = new THREE.Mesh(new THREE.BoxGeometry(1.28, 2.02, 0.06), glassMat);
-    this.doorRight.position.set(0.64, 1.08, 1.12);
+    this.doorRight = new THREE.Mesh(new THREE.BoxGeometry(1.24, 2.2, 0.06), slidingGlassMat);
+    this.doorRight.position.set(0.62, 1.11, 0.06);
     addInkOutline(this.doorRight);
+    const handleR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.56, 0.1), steelWallMat);
+    handleR.position.set(-0.5, 0, 0.04);
+    this.doorRight.add(handleR);
     entry.add(this.doorRight);
 
-    ['#22c55e', '#facc15', '#38bdf8'].forEach((col, i) => {
-      const led = new THREE.Mesh(
-        new THREE.SphereGeometry(0.085, 12, 10),
-        new THREE.MeshBasicMaterial({ color: col }),
-      );
-      led.position.set(-0.34 + i * 0.34, 2.46, 1.14);
-      addInkOutline(led, 28, 1.28);
-      entry.add(led);
-    });
-
-    const screenTex = createDeparturesScreenTexture();
-    const screen = new THREE.Mesh(
-      new THREE.BoxGeometry(1.32, 0.1, 0.68),
-      new THREE.MeshBasicMaterial({ map: screenTex }),
-    );
-    screen.position.set(0.75, 2.88, 0.32);
-    addInkOutline(screen);
-    entry.add(screen);
-
+    // Dummy group so legacy roofFan reference stays harmless
     this.roofFan = new THREE.Group();
-    this.roofFan.position.set(-0.9, 2.9, -0.35);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 12), stanchionMat);
-    addInkOutline(hub, 28, 1.18);
-    this.roofFan.add(hub);
-    const bladeMat = new THREE.MeshToonMaterial({ color: '#ffbf21', gradientMap: getToonGradient() });
-    for (let b = 0; b < 4; b++) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.94), bladeMat);
-      blade.rotation.y = (b * Math.PI) / 2 + Math.PI / 4;
-      addInkOutline(blade);
-      this.roofFan.add(blade);
-    }
-    entry.add(this.roofFan);
     this.worldRoot.add(entry);
 
     // Dummy invisible mesh for legacy pointer handler
@@ -917,14 +884,13 @@ export class GateScene {
     this.gates = [];
 
     const pMode = this.isPortrait;
-    // Scale central concourse & stanchions cleanly for narrow portrait phones vs wide desktop
     this.concourseDecal.scale.set(pMode ? 0.72 : 1.0, 1.0, 1.0);
     this.stanchionsGroup.scale.set(pMode ? 0.74 : 1.0, 1.0, 1.0);
-    this.entryGroup.position.set(0, 0, pMode ? -5.35 : -5.05);
-    this.entryGroup.scale.setScalar(pMode ? 0.84 : 1.0);
+    this.entryGroup.position.set(0, 0, pMode ? -4.75 : -4.65);
+    this.entryGroup.scale.setScalar(pMode ? 0.82 : 1.0);
     if (this.landmarkObj) {
-      this.landmarkObj.position.set(pMode ? 2.55 : 3.45, 0, pMode ? -5.1 : -4.45);
-      this.landmarkObj.scale.setScalar(pMode ? 0.66 : 0.84);
+      this.landmarkObj.position.set(pMode ? 1.85 : 3.65, 0, pMode ? -6.55 : -4.85);
+      this.landmarkObj.scale.setScalar(pMode ? 0.56 : 0.82);
     }
 
     const defs = stage.gates;
@@ -941,34 +907,43 @@ export class GateScene {
           ? [-1.25, 2.75]
           : [-2.45, 0.85, 4.15];
 
-    const counterX = pMode ? 2.95 : 5.25;
-    const stickerX = pMode ? 1.95 : 3.55;
-    const stickerW = pMode ? 2.15 : 3.85;
-    const stickerH = pMode ? 1.48 : 2.0;
-    const signX = pMode ? 2.85 : 5.95;
-    const signY = pMode ? 3.05 : 3.45;
-    const planeX = pMode ? 5.65 : 8.95;
+    const gateX = pMode ? 2.55 : 4.95;
+    const stickerX = pMode ? 1.65 : 3.25;
+    const stickerW = pMode ? 1.9 : 3.55;
+    const stickerH = pMode ? 1.42 : 1.92;
+    const signX = pMode ? 2.5 : 5.25;
+    const signY = pMode ? 2.9 : 3.15;
+    const planeX = pMode ? 5.15 : 9.15;
 
     const usedDest = new Set<string>();
     const steelMat = new THREE.MeshStandardMaterial({
       color: '#eef4fb',
       map: this.steelTex,
-      roughness: 0.32,
-      metalness: 0.3,
+      roughness: 0.3,
+      metalness: 0.32,
     });
-    const darkNavyMat = new THREE.MeshToonMaterial({
-      color: '#1b1f3e',
+    const bridgeBodyMat = new THREE.MeshToonMaterial({
+      color: '#f1f5f9',
+      gradientMap: getToonGradient(),
+    });
+    const bridgeWindowMat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      roughness: 0.14,
+      metalness: 0.25,
+    });
+    const rubberMat = new THREE.MeshToonMaterial({
+      color: '#1e293b',
       gradientMap: getToonGradient(),
     });
 
-    defs.forEach((def, idx) => {
+    defs.forEach((def) => {
       const xDir: -1 | 1 = def.side === 'left' ? -1 : 1;
       const z = zRows[Math.min(def.row, zRows.length - 1)];
       const dest = this.nextDestination(usedDest);
       usedDest.add(dest.id);
       const flight = generateFlightCode(this.flightCounter++);
 
-      // Painted airport floor sticker & guide lane showing BOTH Gate Code + City + Flag!
+      // Painted airport floor sticker & guide lane showing Gate Code + City + Flag
       const floorStickerTex = createGateFloorStickerTexture(
         def.label,
         dest.city,
@@ -989,76 +964,47 @@ export class GateScene {
       floorSticker.position.set(xDir * stickerX, 0.016, z);
       this.gatesGroup.add(floorSticker);
 
-      // Actual Airport Boarding Counter Desk (brushed steel + gate-colored front fascia + monitor + scanner!)
+      // Realistic Airport Boarding Gate: e-Gate Scanner Podium + Automatic Glass Boarding Doors + 3D Jet Bridge!
       const archMat = new THREE.MeshToonMaterial({
         color: def.color,
         gradientMap: getToonGradient(),
       });
-      const counterGroup = new THREE.Group();
-      counterGroup.position.set(xDir * counterX, 0, z);
-      if (pMode) counterGroup.scale.setScalar(0.86);
+      const gateGroup = new THREE.Group();
+      gateGroup.position.set(xDir * gateX, 0, z);
+      if (pMode) gateGroup.scale.setScalar(0.84);
 
-      // Main counter desk body
-      const deskBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.92, 2.25), steelMat);
-      deskBody.position.set(0, 0.46, 0);
-      deskBody.castShadow = true;
-      deskBody.receiveShadow = true;
-      addInkOutline(deskBody);
-      counterGroup.add(deskBody);
+      // Automated Boarding-Pass e-Gate Podium (no character sitting behind it!)
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.94, 0.52), steelMat);
+      podium.position.set(-xDir * 0.42, 0.47, 0.92);
+      podium.castShadow = true;
+      podium.receiveShadow = true;
+      addInkOutline(podium);
+      gateGroup.add(podium);
 
-      // Colored front fascia panel facing the concourse
-      const frontFascia = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 2.18), archMat);
-      frontFascia.position.set(-xDir * 0.46, 0.45, 0);
-      addInkOutline(frontFascia);
-      counterGroup.add(frontFascia);
+      const podiumStripe = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.22, 0.54), archMat);
+      podiumStripe.position.set(-xDir * 0.42, 0.72, 0.92);
+      addInkOutline(podiumStripe);
+      gateGroup.add(podiumStripe);
 
-      // Countertop lip
-      const counterTop = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 2.42), steelMat);
-      counterTop.position.set(0, 0.95, 0);
-      counterTop.castShadow = true;
-      addInkOutline(counterTop);
-      counterGroup.add(counterTop);
-
-      // Desktop check-in monitor angled toward the agent
-      const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.56), darkNavyMat);
-      monitor.position.set(-xDir * 0.12, 1.24, -0.62);
-      monitor.rotation.y = xDir * 0.25;
-      addInkOutline(monitor);
-      counterGroup.add(monitor);
-
-      const screenGlow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.04, 0.32, 0.46),
-        new THREE.MeshBasicMaterial({ color: '#38bdf8' }),
-      );
-      screenGlow.position.set(xDir * -0.05, 1.24, -0.62);
-      screenGlow.rotation.y = xDir * 0.25;
-      counterGroup.add(screenGlow);
-
-      // Glowing boarding-pass scanner pad on the front edge of the desk
       const scannerMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
-      const scannerPad = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.36), scannerMat);
-      scannerPad.position.set(-xDir * 0.34, 1.03, 0.58);
+      const scannerPad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.32), scannerMat);
+      scannerPad.position.set(-xDir * 0.42, 0.98, 0.92);
       addInkOutline(scannerPad);
-      counterGroup.add(scannerPad);
+      gateGroup.add(scannerPad);
 
-      // Uniformed Airport Gate Agent sitting behind the boarding desk!
-      const agent = buildGateAgentStandee(idx, xDir);
-      agent.group.position.set(xDir * 0.48, 0.42, 0.05);
-      counterGroup.add(agent.group);
-
-      // Realistic Airport Sliding Glass Boarding Entrance right behind the counter!
+      // Automatic Sliding Glass Boarding Door Portal
       const glassDoorFrame = new THREE.Group();
-      glassDoorFrame.position.set(xDir * 0.95, 0, 0);
+      glassDoorFrame.position.set(0, 0, 0);
 
-      [-0.95, 0.95].forEach((pz) => {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.05, 0.18), steelMat);
-        post.position.set(0, 1.02, pz);
+      [-0.96, 0.96].forEach((pz) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.1, 0.22), steelMat);
+        post.position.set(0, 1.05, pz);
         post.castShadow = true;
         addInkOutline(post);
         glassDoorFrame.add(post);
       });
-      const transom = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 2.15), archMat);
-      transom.position.set(0, 2.08, 0);
+      const transom = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.34, 2.24), archMat);
+      transom.position.set(0, 2.15, 0);
       transom.castShadow = true;
       addInkOutline(transom);
       glassDoorFrame.add(transom);
@@ -1066,43 +1012,92 @@ export class GateScene {
       const boardGlassMat = new THREE.MeshStandardMaterial({
         color: '#bae6fd',
         transparent: true,
-        opacity: 0.52,
-        roughness: 0.1,
-        metalness: 0.25,
+        opacity: 0.5,
+        roughness: 0.08,
+        metalness: 0.22,
       });
-      const doorL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.88, 0.86), boardGlassMat);
-      doorL.position.set(0, 0.95, -0.45);
+      const doorL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.92, 0.88), boardGlassMat);
+      doorL.position.set(0, 0.96, -0.45);
       addInkOutline(doorL);
       glassDoorFrame.add(doorL);
 
-      const doorR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.88, 0.86), boardGlassMat);
-      doorR.position.set(0, 0.95, 0.45);
+      const doorR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.92, 0.88), boardGlassMat);
+      doorR.position.set(0, 0.96, 0.45);
       addInkOutline(doorR);
       glassDoorFrame.add(doorR);
+      gateGroup.add(glassDoorFrame);
 
-      counterGroup.add(glassDoorFrame);
+      // Direct 3D Enclosed Jet Bridge (Passenger Boarding Bridge) connecting the gate straight to the airplane!
+      const jetBridgeGroup = new THREE.Group();
+      const jetBridgeBaseX = xDir * 1.55;
+      jetBridgeGroup.position.set(jetBridgeBaseX, 0, 0);
 
-      // Gate boarding lounge bench beyond the glass doors
-      const loungeBench = buildAirportProp('prop_7', 1.65);
-      loungeBench.position.set(xDir * 1.85, 0.01, -0.82);
-      counterGroup.add(loungeBench);
+      // Main enclosed white-and-steel jet bridge corridor
+      const tunnelLen = 2.7;
+      const tunnelBody = new THREE.Mesh(
+        new THREE.BoxGeometry(tunnelLen, 1.62, 1.48),
+        bridgeBodyMat,
+      );
+      tunnelBody.position.set(0, 1.15, 0);
+      tunnelBody.castShadow = true;
+      tunnelBody.receiveShadow = true;
+      addInkOutline(tunnelBody);
+      jetBridgeGroup.add(tunnelBody);
 
-      this.gatesGroup.add(counterGroup);
+      // Gate-colored top accent stripe along the jet bridge
+      const bridgeStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(tunnelLen + 0.04, 0.2, 1.52),
+        archMat,
+      );
+      bridgeStripe.position.set(0, 1.82, 0);
+      addInkOutline(bridgeStripe);
+      jetBridgeGroup.add(bridgeStripe);
 
-      // Parked cartoon airliner visible outside each gate on the tarmac!
-      const planeGroup = buildAirplaneProp(pMode ? 2.45 : 3.15);
+      // Panoramic blue tinted jet bridge windows facing the viewer
+      [-0.75, 0, 0.75].forEach((wx) => {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.06), bridgeWindowMat);
+        win.position.set(wx, 1.24, 0.74);
+        addInkOutline(win);
+        jetBridgeGroup.add(win);
+      });
+
+      // Flexible dark rubber accordion docking canopy touching the aircraft door
+      const dockHood = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.56, 1.58), rubberMat);
+      dockHood.position.set(xDir * (tunnelLen / 2 + 0.14), 1.14, 0);
+      addInkOutline(dockHood);
+      jetBridgeGroup.add(dockHood);
+
+      // Steel support legs & wheeled bogie underneath the jet bridge
+      const supportCol = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.66, 10), steelMat);
+      supportCol.position.set(xDir * 0.45, 0.33, 0);
+      addInkOutline(supportCol, 28, 1.18);
+      jetBridgeGroup.add(supportCol);
+
+      [-0.42, 0.42].forEach((wz) => {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.14, 12), rubberMat);
+        wheel.rotation.x = Math.PI / 2;
+        wheel.position.set(xDir * 0.45, 0.2, wz);
+        addInkOutline(wheel, 28, 1.18);
+        jetBridgeGroup.add(wheel);
+      });
+
+      gateGroup.add(jetBridgeGroup);
+      this.gatesGroup.add(gateGroup);
+
+      // Parked cartoon airliner docked directly onto the jet bridge hood!
+      const planeGroup = buildAirplaneProp(pMode ? 2.55 : 3.25);
       const planeBaseX = xDir * planeX;
-      const planeBaseZ = z - 0.15;
-      planeGroup.position.set(planeBaseX, 0.02, planeBaseZ);
+      const planeBaseZ = z - 0.1;
+      planeGroup.position.set(planeBaseX, 0.04, planeBaseZ);
       if (xDir < 0) planeGroup.scale.x = -1;
       this.gatesGroup.add(planeGroup);
 
-      // Clickable hit pad covering the floor sticker & boarding counter
+      // Clickable hit pad covering the floor sticker & boarding gate
       const hitMesh = new THREE.Mesh(
         new THREE.BoxGeometry(pMode ? 3.2 : 4.8, 1.8, 2.3),
         new THREE.MeshBasicMaterial({ visible: false }),
       );
-      hitMesh.position.set(xDir * (pMode ? 2.5 : 4.2), 0.85, z);
+      hitMesh.position.set(xDir * (pMode ? 2.35 : 3.9), 0.85, z);
       hitMesh.userData.gateId = def.id;
       this.gatesGroup.add(hitMesh);
 
@@ -1121,8 +1116,8 @@ export class GateScene {
         archMat,
         scannerMat,
         floorStickerMat,
-        agent,
-        agentBounce: 0,
+        jetBridgeGroup,
+        jetBridgeBaseX,
         doorL,
         doorR,
         doorOpen: 0,
@@ -1137,53 +1132,35 @@ export class GateScene {
     });
   }
 
-  private rebuildAirportProps(stage: AirportStage): void {
+  private rebuildAirportProps(_stage: AirportStage): void {
     while (this.propsGroup.children.length > 0) {
       this.propsGroup.remove(this.propsGroup.children[0]);
     }
     const pMode = this.isPortrait;
 
-    // On portrait phones, tuck shops cleanly along top & bottom terminal edges so center walking + gates fill ~90% width!
+    // Clean, polished airport environment: keep the 6 crisp shops & Departures board, ZERO chairs/clutter!
     const placements: Array<{ id: string; x: number; z: number; size: number }> = pMode
       ? [
-          // Top terminal edge (flanking Arrivals & Departures)
-          { id: 'shop_cafe', x: -3.25, z: -6.1, size: 1.95 },
-          { id: 'prop_8', x: -1.65, z: -5.2, size: 1.5 },
-          { id: 'shop_dutyfree', x: 3.3, z: -6.1, size: 1.95 },
-          { id: 'shop_vending', x: 1.85, z: -5.3, size: 1.15 },
-          // Bottom terminal edge (below check line, above thumb gate dock)
-          { id: 'shop_gift', x: -3.15, z: 6.15, size: 1.85 },
-          { id: 'shop_info', x: -1.45, z: 6.2, size: 1.35 },
-          { id: 'prop_9', x: 1.45, z: 6.2, size: 1.3 },
-          { id: 'shop_news', x: 3.15, z: 6.15, size: 1.85 },
-          { id: 'prop_7', x: -2.45, z: 4.55, size: 1.4 },
-          { id: 'prop_7', x: 2.45, z: 4.55, size: 1.4 },
-          { id: 'prop_10', x: -3.7, z: 4.6, size: 1.05 },
-          { id: 'prop_10', x: 3.7, z: 4.6, size: 1.05 },
+          // Top terminal wall flanking the glass entrance (zero overlap with entrance)
+          { id: 'shop_cafe', x: -2.95, z: -5.85, size: 1.85 },
+          { id: 'shop_dutyfree', x: 3.05, z: -5.85, size: 1.85 },
+          // Clean bottom retail row (zero chairs, zero overlap with Express or Gate Bar)
+          { id: 'shop_gift', x: -2.85, z: 5.95, size: 1.7 },
+          { id: 'shop_info', x: -1.15, z: 6.1, size: 1.2 },
+          { id: 'shop_vending', x: 0.95, z: 6.1, size: 1.05 },
+          { id: 'shop_news', x: 2.85, z: 5.95, size: 1.7 },
         ]
       : [
-          // Wide panoramic desktop / landscape layout
-          { id: 'shop_cafe', x: -6.9, z: -4.55, size: 2.55 },
-          { id: 'prop_8', x: -3.55, z: -4.75, size: 2.25 },
-          { id: 'prop_10', x: -2.15, z: -4.65, size: 1.35 },
-          { id: 'prop_10', x: 2.2, z: -4.65, size: 1.35 },
-          { id: 'shop_dutyfree', x: 6.85, z: -4.55, size: 2.55 },
-          { id: 'shop_vending', x: 5.05, z: -4.65, size: 1.45 },
-          { id: 'shop_gift', x: -6.9, z: 5.45, size: 2.45 },
-          { id: 'shop_news', x: 6.9, z: 5.45, size: 2.45 },
-          { id: 'shop_info', x: -3.35, z: 5.75, size: 1.75 },
-          { id: 'prop_9', x: 3.05, z: 5.65, size: 1.6 },
-          { id: 'prop_3', x: -1.95, z: 5.85, size: 1.25 },
-          { id: 'prop_10', x: -5.15, z: 5.65, size: 1.35 },
-          { id: 'prop_10', x: 5.15, z: 5.65, size: 1.35 },
-          ...(stage.gates.length <= 4
-            ? [
-                { id: 'prop_7', x: -4.55, z: 4.35, size: 1.85 },
-                { id: 'prop_7', x: 4.55, z: 4.35, size: 1.85 },
-                { id: 'prop_7', x: -4.85, z: -2.4, size: 1.7 },
-                { id: 'prop_7', x: 4.85, z: -2.4, size: 1.7 },
-              ]
-            : []),
+          // Clean, balanced desktop / landscape terminal perimeter (all 6 shops, zero chairs, zero clutter)
+          { id: 'shop_cafe', x: -6.8, z: -4.7, size: 2.45 },
+          { id: 'prop_8', x: -3.6, z: -4.8, size: 2.15 },
+          { id: 'prop_10', x: -2.35, z: -4.75, size: 1.15 },
+          { id: 'prop_10', x: 2.35, z: -4.75, size: 1.15 },
+          { id: 'shop_vending', x: 4.95, z: -4.7, size: 1.35 },
+          { id: 'shop_dutyfree', x: 6.8, z: -4.7, size: 2.45 },
+          { id: 'shop_gift', x: -6.8, z: 5.5, size: 2.35 },
+          { id: 'shop_info', x: -3.5, z: 5.65, size: 1.65 },
+          { id: 'shop_news', x: 6.8, z: 5.5, size: 2.35 },
         ];
 
     for (const p of placements) {
@@ -1297,9 +1274,8 @@ export class GateScene {
 
   private interactWithPassenger(p: ActivePassenger): void {
     if (p.state === 'crew') {
-      // Oops — tapped crew!
-      this.burnBoardingPass(p.x, p.z, 'Let Airline Crew pass!');
-      this.checkStageOutcome();
+      // Optional clear: clicking background transit staff sends them briskly aside with ZERO penalty!
+      this.clearTransitStaff(p, p.x < 0 ? -1 : 1);
       return;
     }
     if (p.state !== 'queue' && p.state !== 'entering') return;
@@ -1332,6 +1308,15 @@ export class GateScene {
 
     this.selectedId = p.id;
     audio.playSelect();
+    this.emitHud();
+  }
+
+  /** Optionally clear a background transit staff member off the concourse faster (zero penalty, zero score impact). */
+  private clearTransitStaff(p: ActivePassenger, sideDir: -1 | 1): void {
+    p.state = 'crew_clear';
+    p.waypoints = [{ x: sideDir * (this.isPortrait ? 3.2 : 5.2), z: p.z + 1.2 }];
+    audio.playSelect();
+    this.addPopup(p.x, 1.75, p.z, 'Cleared!', '#64748b');
     this.emitHud();
   }
 
@@ -1392,7 +1377,6 @@ export class GateScene {
   }
 
   private spawnPassenger(): void {
-    // Only pick gates that are boarding (or about to board)
     const openGates = this.gates.filter((g) => g.status === 'boarding');
     const candidateGates = openGates.length > 0 ? openGates : this.gates;
     let gate = candidateGates[Math.floor(Math.random() * candidateGates.length)];
@@ -1401,47 +1385,40 @@ export class GateScene {
     }
     this.lastGateId = gate.def.id;
 
-    // Pick passenger kind
     let kind: PassengerKind = 'normal';
     const specials = this.stage.specialPool.filter((k) => k !== 'normal');
     if (specials.length > 0) {
       if (this.stage.introduces && this.spawnedCount === 2) {
         kind = this.stage.introduces;
-      } else if (this.spawnedCount >= 1 && Math.random() < (this.finalRushActive ? 0.44 : 0.34)) {
+      } else if (this.spawnedCount >= 1 && Math.random() < (this.finalRushActive ? 0.42 : 0.34)) {
         kind = specials[Math.floor(Math.random() * specials.length)];
       }
     }
 
     const spriteSpec = pickPassengerSprite(kind);
     const visual = buildPassengerStandee(spriteSpec.url, kind, spriteSpec.scale);
-    const startX = (Math.random() - 0.5) * 0.55;
+    const startX = (Math.random() - 0.5) * 0.45;
     visual.group.position.set(startX, 0.12, this.entryZ);
     this.passengersGroup.add(visual.group);
 
-    // Slide entry doors open!
-    this.doorOpen = 1.0;
-    this.spawnedCount++;
+    // Automatic glass sliding entrance doors part as the traveler walks through!
+    this.doorOpen = 1.2;
 
-    // Pass format progression (color -> city -> flight -> flag)
+    const isBgCrew = kind === 'crew';
+    // Background transit staff are ambient — they do not consume the stage's passenger quota
+    if (!isBgCrew) {
+      this.spawnedCount++;
+    }
+
     const formats = this.stage.passFormats;
     const format: PassFormat =
-      kind === 'crew' || kind === 'security'
+      isBgCrew || kind === 'crew_flight'
         ? 'city'
         : formats[Math.floor(Math.random() * formats.length)];
 
-    // Patience tuned per archetype
     const basePat = this.stage.patience;
     const patienceMax =
-      kind === 'runner'
-        ? basePat * 0.66
-        : kind === 'vip'
-          ? basePat * 0.78
-          : kind === 'assist'
-            ? basePat * 1.45
-            : basePat;
-
-    const isCrew = kind === 'crew';
-    const isSec = kind === 'security';
+      kind === 'vip' ? basePat * 0.8 : basePat;
 
     const queuedCount = this.getQueuedPassengers().length;
 
@@ -1449,26 +1426,27 @@ export class GateScene {
       id: this.nextPassengerId++,
       kind,
       format,
-      targetGateId: isCrew ? '__crew__' : isSec ? '__security__' : gate.def.id,
-      city: isCrew ? 'CREW' : isSec ? 'CHECK ID' : gate.dest.city,
-      flag: isCrew ? '✈️' : isSec ? '🛂' : gate.dest.flag,
-      flight: isCrew ? 'STAFF' : isSec ? 'ALERT' : gate.flight,
-      color: isCrew ? '#334155' : isSec ? '#ef2c56' : gate.def.color,
-      textColor: isCrew || isSec ? '#ffffff' : gate.def.textColor,
+      targetGateId: isBgCrew ? '__crew__' : gate.def.id,
+      city: isBgCrew ? 'STAFF' : gate.dest.city,
+      flag: isBgCrew ? '✈' : gate.dest.flag,
+      flight: isBgCrew ? 'STAFF' : gate.flight,
+      color: isBgCrew ? '#334155' : gate.def.color,
+      textColor: isBgCrew ? '#ffffff' : gate.def.textColor,
       shape: gate.def.shape,
       revealed: kind !== 'lost',
-      asleep: kind === 'sleepy',
-      seatsNeeded: kind === 'family' ? 2 : 1,
+      asleep: false,
+      seatsNeeded: 1,
       visual,
       speedMult: spriteSpec.speedMult,
       x: startX,
       y: 0.12,
       z: this.entryZ,
-      slotIndex: isCrew ? -1 : queuedCount,
-      state: isCrew ? 'crew' : 'entering',
+      slotIndex: isBgCrew ? -1 : queuedCount,
+      state: isBgCrew ? 'crew' : 'entering',
       seatIndex: 0,
       walkT: 0,
       scanTimer: 0,
+      waypoints: [],
       walkStartX: startX,
       walkStartZ: this.entryZ,
       walkEndX: startX,
@@ -1476,11 +1454,11 @@ export class GateScene {
       patience: patienceMax,
       patienceMax,
       bobPhase: Math.random() * Math.PI * 2,
-      jitterX: (Math.random() - 0.5) * 0.72,
+      jitterX: (Math.random() - 0.5) * 0.62,
     };
 
     this.passengers.push(p);
-    if (!isCrew && this.selectedId === null) {
+    if (!isBgCrew && this.selectedId === null) {
       this.selectedId = p.id;
     }
   }
@@ -1489,16 +1467,16 @@ export class GateScene {
     if (gate.status === 'delayed') {
       audio.playScanBeep(false);
       gate.pulseWrong = 0.45;
-      this.addPopup(gate.xDir * 3.4, 2.0, gate.z, 'GATE DELAYED!', '#0ea5e9', 'Wait for clearance');
+      this.addPopup(gate.xDir * 3.0, 2.0, gate.z, 'GATE DELAYED!', '#0ea5e9', 'Wait for clearance');
       return;
     }
     if (gate.status !== 'boarding') {
       audio.playScanBeep(false);
-      this.addPopup(gate.xDir * 3.4, 2.0, gate.z, 'BOARDING NEXT!', '#f59e0b');
+      this.addPopup(gate.xDir * 3.0, 2.0, gate.z, 'BOARDING NEXT!', '#f59e0b');
       return;
     }
 
-    const wrong = p.kind === 'security' || p.targetGateId !== gate.def.id;
+    const wrong = p.targetGateId !== gate.def.id;
     p.state = 'walking';
     p.targetGate = gate;
     p.wrongGate = wrong;
@@ -1506,9 +1484,18 @@ export class GateScene {
     p.walkStartX = p.x;
     p.walkStartZ = p.z;
     p.seatIndex = gate.seatsFilled;
-    p.scanTimer = 0.5;
-    p.walkEndX = gate.xDir * (this.isPortrait ? 2.15 : 4.32);
-    p.walkEndZ = gate.z + 0.15;
+    p.scanTimer = 0.42;
+
+    // Physical 2-step walking path: (1) walk to the gate lane entrance, (2) turn & align straight into the gate!
+    const laneEntryX = gate.xDir * (this.isPortrait ? 0.95 : 1.55);
+    const gateScanX = gate.xDir * (this.isPortrait ? 2.15 : 4.05);
+    p.waypoints = [];
+    if (Math.abs(p.z - gate.z) > 0.35) {
+      p.waypoints.push({ x: laneEntryX, z: gate.z });
+    }
+    p.waypoints.push({ x: gateScanX, z: gate.z });
+    p.walkEndX = gateScanX;
+    p.walkEndZ = gate.z;
 
     if (this.selectedId === p.id) this.selectedId = null;
     this.reassignQueueSlots();
@@ -1538,18 +1525,10 @@ export class GateScene {
         pts *= 2;
         sub = 'VIP 2×!';
         col = '#f59e0b';
-      } else if (p.kind === 'family') {
-        pts += 80;
-        sub = 'FAMILY +80!';
-        col = '#14b885';
-      } else if (p.kind === 'assist') {
-        pts += 60;
-        sub = 'ASSIST +60!';
-        col = '#0ea5e9';
-      } else if (p.kind === 'runner') {
-        pts += 80;
-        sub = 'LAST CALL +80!';
-        col = '#ff7a29';
+      } else if (p.kind === 'crew_flight') {
+        pts += 40;
+        sub = 'CREW BOARDED +40!';
+        col = '#2563eb';
       }
 
       if (!this.feverActive && this.chain >= 5) {
@@ -1935,8 +1914,8 @@ export class GateScene {
     }
 
     if (p.state === 'crew') {
-      this.burnBoardingPass(p.x, p.z, 'Let Airline Crew pass!');
-      this.checkStageOutcome();
+      // Optional drag/swipe to clear background transit staff faster — zero penalty, zero score impact!
+      this.clearTransitStaff(p, dx < 0 ? -1 : 1);
       return;
     }
 
@@ -2020,12 +1999,12 @@ export class GateScene {
     }
 
     if (aspect < 0.62) {
-      // Close & bold portrait phone framing: passengers & boarding counters fill ~90% width!
-      this.baseCamPos.set(0, 14.4, 9.6);
-      this.baseCamLook.set(0, 0, 0.85);
+      // Balanced portrait phone framing: concourse, sliding glass boarding doors, jet bridges & shops all visible!
+      this.baseCamPos.set(0, 17.6, 11.4);
+      this.baseCamLook.set(0, 0, 0.75);
     } else if (aspect < 0.85) {
-      this.baseCamPos.set(0, 14.0, 9.8);
-      this.baseCamLook.set(0, 0, 0.8);
+      this.baseCamPos.set(0, 16.0, 10.6);
+      this.baseCamLook.set(0, 0, 0.75);
     } else {
       // Wide panoramic desktop / landscape framing
       this.baseCamPos.set(0, 15.6, 12.6);
@@ -2257,30 +2236,14 @@ export class GateScene {
       g.pulseRight = Math.max(0, g.pulseRight - dt);
       g.pulseWrong = Math.max(0, g.pulseWrong - dt);
       g.flipTimer = Math.max(0, g.flipTimer - dt);
-      g.agentBounce = Math.max(0, g.agentBounce - dt * 1.9);
 
-      // Gate Agent: gentle breathing + leaning forward & flashing scanner beam when checking a pass!
-      const idleBob = Math.sin(this.elapsed * 3.0 + g.z) * 0.02;
-      const scanWave = Math.sin(g.agentBounce * Math.PI);
-      g.agent.group.position.y = 0.42 + idleBob + scanWave * 0.14;
-      g.agent.spriteMesh.rotation.z = g.xDir * scanWave * 0.14;
-
-      // Sliding glass boarding doors smoothly part as passengers walk through to the waiting lounge!
+      // Sliding glass boarding doors smoothly part as passengers walk through into the jet bridge!
       g.doorOpen = Math.max(0, g.doorOpen - dt * 1.15);
       const doorSlide = Math.min(1, g.doorOpen * 1.4) * 0.52;
       g.doorL.position.z = -0.45 - doorSlide;
       g.doorR.position.z = 0.45 + doorSlide;
 
-      const beamMat = g.agent.scannerBeam.material as THREE.MeshBasicMaterial;
-      if (g.agentBounce > 0.05) {
-        beamMat.color.set(g.pulseWrong > 0 ? '#ef2c56' : '#4ade80');
-        beamMat.opacity = scanWave * 0.65;
-        g.agent.scannerBeam.scale.setScalar(0.85 + scanWave * 0.25);
-      } else {
-        beamMat.opacity = 0;
-      }
-
-      // Scanner pad LED reflects green/red/idle check feedback
+      // Automated e-Gate scanner LED reflects green/red/amber boarding feedback
       if (g.pulseWrong > 0) {
         g.scannerMat.color.set('#ef2c56');
       } else if (g.pulseRight > 0) {
@@ -2294,9 +2257,13 @@ export class GateScene {
       if (g.status === 'departing') {
         g.statusTimer -= dt;
         const p = 1 - Math.max(0, g.statusTimer / g.statusMax);
+        // Jet bridge gently retracts from the aircraft door before pushback & takeoff
+        const retract = Math.min(1, p * 3.2);
+        g.jetBridgeGroup.position.x = g.jetBridgeBaseX - g.xDir * retract * 0.42;
         // Airplane glides away along the tarmac and lifts off!
-        g.planeGroup.position.x = g.planeBaseX + g.xDir * p * p * 7.5;
-        g.planeGroup.position.y = 0.02 + Math.max(0, p - 0.35) * 4.5;
+        const push = Math.max(0, (p - 0.12) / 0.88);
+        g.planeGroup.position.x = g.planeBaseX + g.xDir * push * push * 7.5;
+        g.planeGroup.position.y = 0.04 + Math.max(0, push - 0.35) * 4.5;
         if (g.statusTimer <= 0) {
           // Next flight arrives at this gate!
           g.status = 'arriving';
@@ -2323,17 +2290,22 @@ export class GateScene {
         const p = 1 - Math.max(0, g.statusTimer / g.statusMax);
         const ease = 1 - Math.pow(1 - p, 3);
         g.planeGroup.position.x = g.planeBaseX + g.xDir * (1 - ease) * 5.2;
-        g.planeGroup.position.y = 0.02;
+        g.planeGroup.position.y = 0.04;
+        g.jetBridgeGroup.position.x = g.jetBridgeBaseX - g.xDir * (1 - ease) * 0.42;
         if (g.statusTimer <= 0) {
           g.status = 'boarding';
-          g.planeGroup.position.set(g.planeBaseX, 0.02, g.planeBaseZ);
+          g.planeGroup.position.set(g.planeBaseX, 0.04, g.planeBaseZ);
+          g.jetBridgeGroup.position.x = g.jetBridgeBaseX;
         }
       } else if (g.status === 'delayed') {
+        g.jetBridgeGroup.position.x = g.jetBridgeBaseX;
         g.statusTimer -= dt;
         if (g.statusTimer <= 0) {
           g.status = 'boarding';
           audio.playAirportChime(0, 0.22);
         }
+      } else {
+        g.jetBridgeGroup.position.x = g.jetBridgeBaseX;
       }
     }
   }
@@ -2387,17 +2359,40 @@ export class GateScene {
 
     for (const p of this.passengers) {
       if (p.state === 'crew') {
-        const dz = dt * this.stage.walkSpeed * 0.65 * p.speedMult;
+        // Background transit staff walking through the airport — ignoring them NEVER penalizes or affects score!
+        const dz = dt * this.stage.walkSpeed * 0.62 * p.speedMult;
         p.z += dz;
         p.bobPhase += dz * 4.2;
         p.visual.group.position.set(p.x, p.y, p.z);
         this.animatePassengerStride(p, true, 0, 1);
         if (p.z > 5.4) {
-          this.score += 50;
-          this.processedCount++;
-          this.addPopup(p.x, 1.8, 4.9, '+50', '#64748b', 'Crew cleared!');
           toRemove.push(p);
-          this.checkStageOutcome();
+        }
+        continue;
+      }
+
+      if (p.state === 'crew_clear') {
+        // Player optionally clicked/dragged a background staff member to clear the area faster (zero score/penalty impact)
+        const wp = p.waypoints[0];
+        if (!wp) {
+          toRemove.push(p);
+          continue;
+        }
+        const dx = wp.x - p.x;
+        const dz = wp.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        const step = dt * Math.max(3.6, this.stage.walkSpeed * 1.6);
+        if (dist <= step) {
+          toRemove.push(p);
+        } else {
+          p.x += (dx / dist) * step;
+          p.z += (dz / dist) * step;
+          p.bobPhase += step * 4.4;
+          p.visual.group.position.set(p.x, p.y, p.z);
+          this.animatePassengerStride(p, true, dx, dz);
+          if (dist < 1.2) {
+            p.visual.group.scale.setScalar(Math.max(0.15, dist / 1.2));
+          }
         }
         continue;
       }
@@ -2465,25 +2460,35 @@ export class GateScene {
       }
 
       if (p.state === 'walking') {
-        const prevX = p.x;
-        const prevZ = p.z;
-        p.walkT += dt * 0.95 * p.speedMult * expressMult;
-        const t = Math.min(1, p.walkT);
-        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-        const dx = p.walkEndX - p.walkStartX;
-        const dz = p.walkEndZ - p.walkStartZ;
-        p.x = p.walkStartX + dx * ease;
-        p.z = p.walkStartZ + dz * ease;
-        p.bobPhase += Math.hypot(p.x - prevX, p.z - prevZ) * 4.2;
-        p.visual.group.position.set(p.x, p.y, p.z);
-        this.animatePassengerStride(p, true, dx, dz);
-
-        if (t >= 1) {
+        // Physical multi-waypoint walk: walk to the gate lane, turn smoothly, and align into the e-Gate (zero teleport!)
+        const wp = p.waypoints[0];
+        if (!wp) {
           p.state = 'scanning';
-          p.scanTimer = 0.5;
-          if (p.targetGate) {
-            p.targetGate.agentBounce = 1.0;
-          }
+          p.scanTimer = 0.34;
+          continue;
+        }
+        const dx = wp.x - p.x;
+        const dz = wp.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        const step = Math.max(2.4, this.stage.walkSpeed * 1.22) * p.speedMult * expressMult * dt;
+
+        if (dist <= step) {
+          p.x = wp.x;
+          p.z = wp.z;
+          p.bobPhase += dist * 4.4;
+          p.waypoints.shift();
+          this.animatePassengerStride(p, true, dx, dz);
+        } else {
+          p.x += (dx / dist) * step;
+          p.z += (dz / dist) * step;
+          p.bobPhase += step * 4.4;
+          this.animatePassengerStride(p, true, dx, dz);
+        }
+        p.visual.group.position.set(p.x, p.y, p.z);
+
+        if (p.waypoints.length === 0) {
+          p.state = 'scanning';
+          p.scanTimer = 0.34;
         }
         continue;
       }
@@ -2496,21 +2501,22 @@ export class GateScene {
           if (p.wrongGate || !p.targetGate) {
             toRemove.push(p);
           } else {
-            // Glass boarding doors slide open as passenger walks through to the waiting lounge!
+            // Automatic sliding glass boarding doors open as passenger walks straight into the 3D jet bridge!
             const g = p.targetGate;
             g.doorOpen = 1.25;
             p.state = 'to_seat';
             p.walkT = 0;
             p.walkStartX = p.x;
             p.walkStartZ = p.z;
-            p.walkEndX = g.xDir * ((this.isPortrait ? 4.35 : 6.95) + (p.seatIndex % 3) * 0.3);
-            p.walkEndZ = g.z + (p.seatIndex % 2 === 0 ? -0.58 : 0.32);
+            p.walkEndX = g.xDir * (this.isPortrait ? 4.35 : 6.75);
+            p.walkEndZ = g.z;
           }
         }
         continue;
       }
 
       if (p.state === 'to_seat') {
+        // Walk physically through the glass boarding doors straight down the jet bridge into the airplane!
         const prevX = p.x;
         const prevZ = p.z;
         p.walkT += dt * 1.15 * p.speedMult;
@@ -2519,14 +2525,15 @@ export class GateScene {
         const dz = p.walkEndZ - p.walkStartZ;
         p.x = p.walkStartX + dx * t;
         p.z = p.walkStartZ + dz * t;
-        p.bobPhase += Math.hypot(p.x - prevX, p.z - prevZ) * 4.2;
+        p.bobPhase += Math.hypot(p.x - prevX, p.z - prevZ) * 4.4;
         p.visual.group.position.set(p.x, p.y, p.z);
         this.animatePassengerStride(p, true, dx, dz);
+        if (t > 0.55) {
+          const fade = Math.max(0.08, 1 - ((t - 0.55) / 0.45) * 0.9);
+          p.visual.group.scale.setScalar(fade);
+        }
         if (t >= 1) {
-          p.state = 'seated';
-          audio.playSit();
-          this.animatePassengerStride(p, false, 0, 1);
-          p.visual.bodyPivot.position.y = 0.02;
+          toRemove.push(p);
         }
         continue;
       }
@@ -2619,7 +2626,8 @@ export class GateScene {
         p.state === 'leaving' ||
         p.state === 'seated' ||
         p.state === 'scanning' ||
-        p.state === 'to_seat'
+        p.state === 'to_seat' ||
+        p.state === 'crew_clear'
       ) {
         continue;
       }

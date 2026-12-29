@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Pencil, Play, SlidersHorizontal, User } from 'lucide-react';
 import { audio } from '../game/audio';
+import { resolveSpriteUrl } from '../game/spriteAssets';
 
 interface StartScreenProps {
   playerName: string;
@@ -57,10 +58,10 @@ export function StartScreen({
 
       {/* Friendly peeking passenger silhouettes on the start screen horizon */}
       <div className="start-parade" aria-hidden="true">
-        <img src="./passengers/a1.png" alt="" className="parade-pax p1" />
-        <img src="./passengers/b0.png" alt="" className="parade-pax p2" />
-        <img src="./passengers/b1.png" alt="" className="parade-pax p3" />
-        <img src="./passengers/a7.png" alt="" className="parade-pax p4" />
+        <img src={resolveSpriteUrl('icons/w0')} alt="" className="parade-pax p1" />
+        <img src={resolveSpriteUrl('icons/w4')} alt="" className="parade-pax p2" />
+        <img src={resolveSpriteUrl('icons/w5')} alt="" className="parade-pax p3" />
+        <img src={resolveSpriteUrl('icons/w8')} alt="" className="parade-pax p4" />
       </div>
 
       <div className="start-topbar">

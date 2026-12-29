@@ -13,12 +13,6 @@ export interface PassengerVisualHandle {
   setFrame: (frameIndex: number) => void;
 }
 
-export interface GateAgentVisualHandle {
-  group: THREE.Group;
-  spriteMesh: THREE.Mesh;
-  scannerBeam: THREE.Mesh;
-  baseY: number;
-}
 
 const imageCache = new Map<string, HTMLImageElement>();
 const textureCache = new Map<string, THREE.Texture>();
@@ -79,6 +73,7 @@ const HALO_COLORS: Partial<Record<PassengerKind, string>> = {
   vip: '#ffcf2e',
   lost: '#a855f7',
   crew: '#475569',
+  crew_flight: '#2563eb',
 };
 
 /**
@@ -169,63 +164,6 @@ export function buildPassengerStandee(
     facingDir: 1,
     setFrame,
   };
-}
-
-/** Uniformed Airport Gate Agent sitting behind a boarding counter with an animated scanner beam! */
-export function buildGateAgentStandee(agentIndex: number, xDir: -1 | 1): GateAgentVisualHandle {
-  const group = new THREE.Group();
-  const maxWorld = 1.54;
-  const mat = new THREE.MeshBasicMaterial({
-    transparent: true,
-    alphaTest: 0.2,
-    side: THREE.DoubleSide,
-  });
-  const spriteMesh = new THREE.Mesh(planeGeo, mat);
-  spriteMesh.scale.set(maxWorld * 0.85, maxWorld, 1);
-  spriteMesh.rotation.x = -0.46;
-  spriteMesh.position.y = maxWorld * 0.46;
-  group.add(spriteMesh);
-
-  const handle: GateAgentVisualHandle = {
-    group,
-    spriteMesh,
-    scannerBeam: new THREE.Mesh(),
-    baseY: maxWorld * 0.46,
-  };
-
-  const beamGeo = new THREE.ConeGeometry(0.42, 0.95, 16, 1, true);
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: '#4ade80',
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const scannerBeam = new THREE.Mesh(beamGeo, beamMat);
-  scannerBeam.rotation.z = xDir > 0 ? -Math.PI / 2.2 : Math.PI / 2.2;
-  scannerBeam.position.set(-xDir * 0.62, 0.58, 0.45);
-  group.add(scannerBeam);
-  handle.scannerBeam = scannerBeam;
-
-  const applyAspect = (iw: number, ih: number) => {
-    if (!iw || !ih) return;
-    if (iw >= ih) {
-      const h = maxWorld * (ih / iw);
-      spriteMesh.scale.set(maxWorld, h, 1);
-      handle.baseY = h * 0.46;
-      spriteMesh.position.y = handle.baseY;
-    } else {
-      const w = maxWorld * (iw / ih);
-      spriteMesh.scale.set(w, maxWorld, 1);
-      handle.baseY = maxWorld * 0.46;
-      spriteMesh.position.y = handle.baseY;
-    }
-  };
-
-  const key = agentIndex % 2 === 0 ? 'staff/agent0' : 'staff/agent1';
-  mat.map = getPngTexture(key, applyAspect);
-  mat.needsUpdate = true;
-  return handle;
 }
 
 export function buildAirportProp(propId: string, maxWorld: number): THREE.Group {

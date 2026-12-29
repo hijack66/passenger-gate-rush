@@ -20,8 +20,10 @@ export const PASSENGER_SPRITES: PassengerSpriteSpec[] = [
 
   // Special archetypes — also full 4-frame walk cycles!
   { id: 'w4', url: 'walk/w4', kind: 'vip', label: 'VIP Star', speedMult: 1.08, scale: 1.04 },
-  { id: 'w5', url: 'walk/w5', kind: 'crew', label: 'Captain', speedMult: 1.1, scale: 1.04 },
-  { id: 'w6', url: 'walk/w6', kind: 'crew', label: 'Cabin Crew', speedMult: 1.08, scale: 1.02 },
+  { id: 'w5', url: 'walk/w5', kind: 'crew_flight', label: 'Captain', speedMult: 1.08, scale: 1.04 },
+  { id: 'w6', url: 'walk/w6', kind: 'crew_flight', label: 'Flight Attendant', speedMult: 1.06, scale: 1.02 },
+  { id: 'w5_bg', url: 'walk/w5', kind: 'crew', label: 'Transit Captain', speedMult: 1.05, scale: 1.02 },
+  { id: 'w6_bg', url: 'walk/w6', kind: 'crew', label: 'Terminal Staff', speedMult: 1.04, scale: 1.0 },
   { id: 'w7', url: 'walk/w7', kind: 'lost', label: 'Late Pass Flyer', speedMult: 0.92, scale: 1.02 },
 ];
 

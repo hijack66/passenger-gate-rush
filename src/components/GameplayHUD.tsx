@@ -197,6 +197,9 @@ export function GameplayHUD({
             onMouseLeave={() => onPassengerHover(null)}
           >
             {tag.expanded && tag.kind === 'vip' && <span className="pt-crown">★ VIP 2×</span>}
+            {tag.expanded && tag.kind === 'crew_flight' && (
+              <span className="pt-badge crew">✈ FLIGHT CREW</span>
+            )}
 
             <div className="pt-main">
               {!tag.expanded ? (
@@ -211,7 +214,7 @@ export function GameplayHUD({
               ) : !tag.revealed ? (
                 <span className="pt-special">⏳ CHECKING PASS…</span>
               ) : tag.kind === 'crew' ? (
-                <span className="pt-special">✈ CREW · PASS</span>
+                <span className="pt-special">✈ STAFF · TAP TO CLEAR</span>
               ) : tag.format === 'flight' ? (
                 <span className="pt-flight-only">✈ {tag.flight}</span>
               ) : tag.format === 'flag' ? (

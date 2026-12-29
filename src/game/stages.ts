@@ -1,4 +1,5 @@
 import { SEEDS } from './airportSeeds';
+import { resolveSpriteUrl } from './spriteAssets';
 import type {
   AirportStage,
   Destination,
@@ -115,7 +116,7 @@ export const AIRPORTS: AirportStage[] = SEEDS.map((s, idx) => {
   const seatsPerFlight = stage <= 3 ? 3 : stage <= 12 ? 4 : 5;
   const queueCapacity = stage <= 4 ? 6 : 7;
 
-  const specialPool: PassengerKind[] = ['normal', 'crew'];
+  const specialPool: PassengerKind[] = ['normal', 'crew', 'crew_flight'];
   if (stage >= 2) specialPool.push('vip');
   if (stage >= 3) specialPool.push('lost');
 
@@ -194,60 +195,67 @@ export const PASSENGER_DESCRIPTIONS: Record<
   { title: string; badge: string; text: string; color: string; sprite: string }
 > = {
   crew: {
-    title: 'Airline Crew',
-    badge: 'CREW',
-    text: 'Pilots & attendants walk straight to crew lounge — let them pass!',
+    title: 'Terminal Staff',
+    badge: 'STAFF',
+    text: 'Airport staff passing through — drag/tap to clear faster, or let them walk by with zero penalty!',
     color: '#334155',
-    sprite: './passengers/b1.png',
+    sprite: resolveSpriteUrl('icons/w6'),
+  },
+  crew_flight: {
+    title: 'Flight Crew',
+    badge: '✈ CREW',
+    text: 'Captains & attendants heading to their flight — click or swipe them to their assigned gate!',
+    color: '#1d4ed8',
+    sprite: resolveSpriteUrl('icons/w5'),
   },
   vip: {
     title: 'VIP Traveler',
     badge: '★ VIP 2×',
     text: 'Gold pass & impatient! Seat them quickly for 2× boarding points!',
     color: '#f59e0b',
-    sprite: './passengers/b0.png',
+    sprite: resolveSpriteUrl('icons/w4'),
   },
   sleepy: {
     title: 'Sleepy Flyer',
     badge: 'ZZZ',
     text: 'Dozes off in the queue! Tap them to wake up before directing to a gate.',
     color: '#6366f1',
-    sprite: './passengers/b4.png',
+    sprite: resolveSpriteUrl('icons/w3'),
   },
   lost: {
     title: 'Late Pass Flyer',
     badge: 'LATE PASS',
     text: 'Fumbles for their boarding pass and shows it late — tap to check early or react fast!',
     color: '#8a4df5',
-    sprite: './passengers/b7.png',
+    sprite: resolveSpriteUrl('icons/w7'),
   },
   family: {
     title: 'Family Group',
     badge: '2× SEATS',
     text: 'Travels together & fills 2 gate seats for +80 family bonus!',
     color: '#14b885',
-    sprite: './passengers/a7.png',
+    sprite: resolveSpriteUrl('icons/w8'),
   },
   security: {
     title: 'Suspicious Pass',
     badge: 'SECURITY',
     text: 'Invalid passport! Send to Passport Control (tap booth, swipe down, or Space).',
     color: '#ef2c56',
-    sprite: './passengers/b5.png',
+    sprite: resolveSpriteUrl('icons/w9'),
   },
   assist: {
     title: 'Priority Assist',
     badge: 'ASSIST +60',
     text: 'Extra patient traveler — escort smoothly to their gate for +60 bonus!',
     color: '#0ea5e9',
-    sprite: './passengers/b3.png',
+    sprite: resolveSpriteUrl('icons/w2'),
   },
   runner: {
     title: 'Last-Call Runner',
     badge: 'HURRY!',
     text: 'Running late with short patience! Route fast for +80 Express bonus!',
     color: '#ff7a29',
-    sprite: './passengers/b6.png',
+    sprite: resolveSpriteUrl('icons/w1'),
   },
 };
 
